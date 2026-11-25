@@ -844,3 +844,8 @@ def register(app, admin_check=None):
         plan_page.register(app, admin_check)
     except Exception:
         log.exception("plan page could not be started")
+    try:                                                     # 24 Nov: the early swing follow list + watcher (early_follow.py)
+        import early_follow
+        early_follow.register(app, admin_check)
+    except Exception:
+        log.exception("early follow list could not be started")

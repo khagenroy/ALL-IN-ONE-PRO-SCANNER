@@ -62,7 +62,6 @@ WORKERS = int(os.environ.get("SPURT10_WORKERS", "4") or "4")
 ALERT_MULT = float(os.environ.get("SPURT10_ALERT_MULT", "3.0") or "3.0")
 NTFY_ON = os.environ.get("SPURT10_NTFY", "true").strip().lower() == "true"
 NTFY_MAX_PER_DAY = int(os.environ.get("SPURT10_NTFY_MAX_PER_DAY", "40") or "40")
-SPURT_TF = 10                # CHANGED 7 Nov: candle size (minutes) of the main volume spurt - 5 (was 10). The cycle runs every SPURT_TF minutes and the volume average is of the last 50 candles of this size. Set 10 to go back.
 ZONE_TF = max(5, int(os.environ.get("SPURT10_ZONE_TF", "15") or "15") // 5 * 5)     # zone candles, minutes (multiple of 5)
 WATCH_MULT = float(os.environ.get("SPURT10_WATCH_MULT", "20") or "20")
 WATCH_MAX = int(os.environ.get("SPURT10_WATCH_MAX", "100") or "100")
@@ -193,678 +192,6 @@ def _load_depth_snapshot():
     return None
 
 
-# ---------------------------------------------------------------- ADDED 16 Nov: Dhan 20-level market depth + WALLS (big single price levels)
-WALL_ON = True              # ADDED 16 Nov: after every 10-min cycle read the 20-level depth of the top spurt stocks and list the ones standing AT A WALL on /depth. False = off
-WALL_SHARE = 25.0           # a wall = one price level holding at least this % of that side's total 20-level quantity ...
-WALL_MULT = 3.0             # ... and at least this many times the average level of that side ...
-WALL_DIST_PCT = 0.5         # ... and sitting within this % of the last price (a wall far away does not matter now)
-WALL_MAX_STOCKS = 50        # Dhan allows 50 instruments per 20-level connection
-WALL_WAIT_SEC = 6.0         # how long one snapshot waits for the first full bid + ask packets
-WALL_PATH = os.path.join(os.path.dirname(__file__), "results", "walls_snapshot.json")   # saved like the /depth snapshot so every worker shows the same list
-_ws_lock = threading.Lock()  # one 20-level connection at a time (Dhan closes the oldest when more than 5 are open)
-
-
-def _ws_open(host, port, path, tls=True, timeout=8.0):
-    """Minimal WebSocket client (standard library only, no new package). Returns (socket, bytes already read after the handshake)."""
-    import socket, ssl, base64
-    raw = socket.create_connection((host, port), timeout=timeout)
-    s = ssl.create_default_context().wrap_socket(raw, server_hostname=host) if tls else raw
-    s.settimeout(timeout)
-    key = base64.b64encode(os.urandom(16)).decode()
-    s.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-               f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
-    buf = b""
-    while b"\r\n\r\n" not in buf:
-        c = s.recv(4096)
-        if not c:
-            raise RuntimeError("Dhan closed the connection during the handshake")
-        buf += c
-    head, _, rest = buf.partition(b"\r\n\r\n")
-    first = head.split(b"\r\n")[0]
-    if b" 101" not in first:
-        raise RuntimeError("Dhan refused the depth connection: " + first.decode("latin1")[:60])
-    return s, rest
-
-
-class _WsBuf:
-    """Reads WebSocket frames from a socket."""
-    def __init__(self, s, rest=b""):
-        self.s, self.b = s, bytearray(rest)
-
-    def _need(self, n):
-        while len(self.b) < n:
-            c = self.s.recv(65536)
-            if not c:
-                raise EOFError("connection closed")
-            self.b += c
-
-    def frame(self):
-        self._need(2)
-        b0, b1 = self.b[0], self.b[1]
-        fin, op, ln, off = b0 & 0x80, b0 & 0x0F, b1 & 0x7F, 2
-        if ln == 126:
-            self._need(4)
-            ln, off = int.from_bytes(self.b[2:4], "big"), 4
-        elif ln == 127:
-            self._need(10)
-            ln, off = int.from_bytes(self.b[2:10], "big"), 10
-        mk = None
-        if b1 & 0x80:
-            self._need(off + 4)
-            mk, off = bytes(self.b[off:off + 4]), off + 4
-        self._need(off + ln)
-        data = bytes(self.b[off:off + ln])
-        del self.b[:off + ln]
-        if mk:
-            data = bytes(x ^ mk[i % 4] for i, x in enumerate(data))
-        return fin, op, data
-
-
-def _ws_send(s, op, data=b""):
-    mk, n = os.urandom(4), len(data)
-    h = bytes([0x80 | op])
-    h += bytes([0x80 | n]) if n < 126 else (bytes([0x80 | 126]) + n.to_bytes(2, "big") if n < 65536 else bytes([0x80 | 127]) + n.to_bytes(8, "big"))
-    s.sendall(h + mk + bytes(x ^ mk[i % 4] for i, x in enumerate(data)))
-
-
-def _parse_depth20(msg, want, acc):
-    """Dhan 20-level binary message -> acc[symbol] = {"bids": [(price, qty, orders)], "asks": [...]}.
-    Header 12 bytes (int16 length, byte feed code 41 = bid / 51 = ask / 50 = disconnect, byte segment, int32 security id, uint32 sequence)
-    + 20 x 16 bytes (float64 price, uint32 qty, uint32 orders). Bid and ask packets of each stock follow each other in one message.
-    Byte order is checked against the security ids we asked for (Dhan feeds are little-endian)."""
-    import struct
-    n, off, notes = len(msg), 0, []
-    while off + 12 <= n:
-        code = msg[off + 2]
-        E = "<"
-        sid = struct.unpack_from("<i", msg, off + 4)[0]
-        if sid not in want:
-            sid2 = struct.unpack_from(">i", msg, off + 4)[0]
-            if sid2 in want:
-                sid, E = sid2, ">"
-        if code == 50:
-            try:
-                notes.append("Dhan disconnected us, code " + str(struct.unpack_from(E + "h", msg, off + 12)[0]))
-            except Exception:
-                notes.append("Dhan disconnected us")
-            break
-        if code in (41, 51) and sid in want and off + 332 <= n:
-            lv = []
-            for k in range(20):
-                p, q, o = struct.unpack_from(E + "dII", msg, off + 12 + 16 * k)
-                if p == p and 0 < p < 1e7 and q > 0:
-                    lv.append((float(p), int(q), int(o)))
-            acc.setdefault(want[sid], {})["bids" if code == 41 else "asks"] = lv
-            off += 332
-        else:
-            break
-    return notes
-
-
-def _depth20_snapshot(pairs, wait=None, host="depth-api-feed.dhan.co", port=443, tls=True):
-    """ONE short 20-level connection: subscribe to up to 50 stocks, read the first bid + ask packet of each, close. pairs = [(symbol, security id)].
-    Returns ({symbol: {"bids": [...], "asks": [...]}}, note). Never raises."""
-    import socket
-    res, note = {}, ""
-    pairs = [(s_, i_) for s_, i_ in pairs][:WALL_MAX_STOCKS]
-    if not pairs:
-        return res, "no stocks"
-    tok = str(getattr(ls, "DHAN_ACCESS_TOKEN", "") or os.environ.get("DHAN_ACCESS_TOKEN", ""))
-    cid = str(getattr(ls, "DHAN_CLIENT_ID", "") or os.environ.get("DHAN_CLIENT_ID", ""))
-    if not tok or not cid:
-        return res, "Dhan token / client id missing"
-    want = {int(i_): s_ for s_, i_ in pairs}
-    wait = WALL_WAIT_SEC if wait is None else wait
-    with _ws_lock:
-        s = None
-        try:
-            s, rest = _ws_open(host, port, f"/twentydepth?token={tok}&clientId={cid}&authType=2", tls=tls)
-            wb = _WsBuf(s, rest)
-            _ws_send(s, 1, json.dumps({"RequestCode": 23, "InstrumentCount": len(pairs),
-                                       "InstrumentList": [{"ExchangeSegment": "NSE_EQ", "SecurityId": str(i_)} for _, i_ in pairs]}).encode())
-            t_end, cont = time.time() + wait, b""
-            while time.time() < t_end and not all(("bids" in res.get(sy, {}) and "asks" in res.get(sy, {})) for sy in want.values()):
-                s.settimeout(max(0.5, t_end - time.time()))
-                try:
-                    fin, op, data = wb.frame()
-                except socket.timeout:
-                    break
-                if op == 9:
-                    _ws_send(s, 10, data)
-                elif op == 8:
-                    note = "Dhan closed the depth connection"
-                    break
-                elif op in (0, 1, 2):
-                    cont += data
-                    if fin:
-                        if op != 1 or cont[:1] != b"{":
-                            nt = _parse_depth20(cont, want, res)
-                            if nt:
-                                note = "; ".join(nt)
-                        else:
-                            note = "Dhan message: " + cont[:120].decode("utf8", "replace")
-                        cont = b""
-            if not res and not note:
-                note = "no depth packets arrived (market closed, or Dhan sent a format this reader does not know)"
-        except Exception as e:
-            note = f"{type(e).__name__}: {str(e)[:120]}".replace(tok, "***")
-        finally:
-            if s is not None:
-                try:
-                    _ws_send(s, 1, json.dumps({"RequestCode": 11}).encode())
-                    _ws_send(s, 8, b"\x03\xe8")
-                except Exception:
-                    pass
-                try:
-                    s.close()
-                except Exception:
-                    pass
-    return res, note
-
-
-def _wall_side(levels, ltp):
-    """The biggest WALL on one side (dict) or None. levels = [(price, qty, orders)] best first."""
-    try:
-        if not levels or ltp <= 0:
-            return None
-        tot = float(sum(q for _, q, _ in levels))
-        avg = tot / len(levels)
-        best = None
-        for p, q, o in levels:
-            share, mult, dist = q / tot * 100.0, q / avg, abs(p - ltp) / ltp * 100.0
-            if share >= WALL_SHARE and mult >= WALL_MULT and dist <= WALL_DIST_PCT and (best is None or q > best["qty"]):
-                best = {"price": p, "qty": q, "orders": o, "share": round(share, 1), "mult": round(mult, 1), "dist": round(dist, 2)}
-        return best
-    except Exception:
-        return None
-
-
-def _wall_eval(d, ltp):
-    """None when the stock stands at no wall, else a row: side BUY (big bid wall just below = support) or SELL (big ask wall just above = resistance)."""
-    bids, asks = d.get("bids") or [], d.get("asks") or []
-    if ltp <= 0 and bids and asks:
-        ltp = (bids[0][0] + asks[0][0]) / 2.0
-    b, a = _wall_side(bids, ltp), _wall_side(asks, ltp)
-    if not b and not a:
-        return None
-    pick, side = (b, "BUY") if (b and (not a or b["mult"] >= a["mult"])) else (a, "SELL")
-    bq, aq = float(sum(q for _, q, _ in bids)), float(sum(q for _, q, _ in asks))
-    row = dict(pick)
-    row.update({"side": side, "both": bool(b and a), "ltp": round(ltp, 2),
-                "bids_pct": round(bq / (bq + aq) * 100.0, 1) if bq + aq > 0 else None})
-    return row
-
-
-WALL_HIST_PATH = os.path.join(os.path.dirname(__file__), "results", "walls_history.csv")   # ADDED 16 Nov: every wall seen + what the price did 10 / 30 / 60 min later
-WALL_HIST_COLS = ["date", "time", "symbol", "side", "wall_price", "ltp", "dist_pct", "qty", "orders", "share_pct", "x_avg_level", "bids_pct_20", "spurt_x", "zone",
-                  "ltp_10m", "ltp_30m", "ltp_60m", "move30_pct", "held30", "match"]
-
-
-def _wall_log(rows, now_ist):
-    """ADDED 16 Nov: append the new walls of this cycle to results/walls_history.csv and fill in the price 10 / 30 / 60 minutes after each earlier wall of today.
-    move30_pct = % move after 30 min in the wall's direction (BUY wall: up is +, SELL wall: down is +). held30 = YES when the price 30 min later had not gone through the wall
-    by more than 0.1% (a single price sample, not the low / high in between). Never raises."""
-    import csv
-    try:
-        today = now_ist.strftime("%Y-%m-%d")
-        hist = []
-        try:
-            with open(WALL_HIST_PATH, newline="") as f:
-                hist = [dict(r) for r in csv.DictReader(f)]
-        except FileNotFoundError:
-            pass
-        for h in hist:                                              # fill the later prices of today's walls
-            if h.get("date") != today:
-                continue
-            try:
-                age = (now_ist.replace(tzinfo=None) - datetime.strptime(h["date"] + " " + h["time"], "%Y-%m-%d %H:%M:%S")).total_seconds() / 60.0
-            except Exception:
-                continue
-            px = (_dsnap.get(h.get("symbol")) or {}).get("px")
-            if not px:
-                continue
-            for col, mins in (("ltp_10m", 9), ("ltp_30m", 28), ("ltp_60m", 58)):
-                if not h.get(col) and age >= mins:
-                    h[col] = f"{float(px):.2f}"
-            if h.get("ltp_30m") and not h.get("held30"):
-                try:
-                    l0, l30, wp = float(h["ltp"]), float(h["ltp_30m"]), float(h["wall_price"])
-                    buy = h["side"] == "BUY"
-                    h["move30_pct"] = f"{((l30 - l0) / l0 * 100.0) * (1 if buy else -1):.2f}"
-                    h["held30"] = "YES" if ((l30 >= wp * 0.999) if buy else (l30 <= wp * 1.001)) else "NO"
-                except Exception:
-                    pass
-        seen = {(h.get("date"), h.get("symbol"), h.get("side"), h.get("wall_price")) for h in hist}
-        new = []
-        for r in rows:                                              # a wall that stands for hours is logged once
-            key = (today, r["symbol"], r["side"], f"{r['price']:.2f}")
-            if key in seen:
-                continue
-            seen.add(key)
-            new.append(r)
-            hist.append({"date": today, "time": now_ist.strftime("%H:%M:%S"), "symbol": r["symbol"], "side": r["side"], "wall_price": f"{r['price']:.2f}", "ltp": f"{r['ltp']:.2f}",
-                         "dist_pct": r["dist"], "qty": int(r["qty"]), "orders": int(r["orders"]), "share_pct": r["share"], "x_avg_level": r["mult"],
-                         "bids_pct_20": r.get("bids_pct") if r.get("bids_pct") is not None else "", "spurt_x": r.get("mult_spurt") or "",
-                         "zone": (("AT SUPPORT" if r.get("at") == "SUPPORT" else "AT RESISTANCE" if r.get("at") == "RESISTANCE" else "")),
-                         "ltp_10m": "", "ltp_30m": "", "ltp_60m": "", "move30_pct": "", "held30": "", "match": r.get("match", "")})
-        os.makedirs(os.path.dirname(WALL_HIST_PATH), exist_ok=True)
-        tmp = WALL_HIST_PATH + ".tmp"
-        with open(tmp, "w", newline="") as f:
-            wr = csv.DictWriter(f, fieldnames=WALL_HIST_COLS, extrasaction="ignore")
-            wr.writeheader()
-            wr.writerows(hist)
-        os.replace(tmp, WALL_HIST_PATH)
-        return new
-    except Exception as e:
-        log.warning(f"Spurt10: wall history log failed: {e}")
-        return []
-
-
-def _wall_stats_html():
-    """ADDED 16 Nov: one line per side - how often the price stayed on the right side of the wall 30 min later (from results/walls_history.csv). Never raises."""
-    import csv
-    try:
-        with open(WALL_HIST_PATH, newline="") as f:
-            hist = [r for r in csv.DictReader(f) if r.get("held30") in ("YES", "NO")]
-        if not hist:
-            return '<div class="m">Wall history: walls are logged to results/walls_history.csv with the price 10 / 30 / 60 minutes later; the hold rate shows here once 30-minute outcomes exist.</div>'
-        out = []
-        for side, nm in (("BUY", "BUY SIDE walls"), ("SELL", "SELL SIDE walls")):
-            xs = [r for r in hist if r["side"] == side]
-            if xs:
-                ok = sum(1 for r in xs if r["held30"] == "YES")
-                mv = [float(r["move30_pct"]) for r in xs if r.get("move30_pct")]
-                out.append(f"{nm}: held {ok} of {len(xs)} ({ok / len(xs) * 100:.0f}%), average move after 30 min in the wall's direction {sum(mv) / len(mv):+.2f}%")
-        return '<div class="m"><b>Wall history</b> (' + str(len(hist)) + " walls with a 30-min outcome, all days): " + " &middot; ".join(out) + ' &middot; "held" = 30 min later the price had not gone through the wall by more than 0.1%</div>'
-    except FileNotFoundError:
-        return '<div class="m">Wall history: walls are logged to results/walls_history.csv with the price 10 / 30 / 60 minutes later; the hold rate shows here once 30-minute outcomes exist.</div>'
-    except Exception:
-        return ""
-
-
-WALL_ALERT_ON = True        # ADDED 16 Nov: phone alert (ntfy, same topic as the other alerts) when a top spurt stock is found standing at a wall. False = off
-WALL_ALERT_MAX = 40         # at most this many wall alerts a day
-_wall_alerted = {"date": None, "count": 0}
-
-
-def _wall_alert(new_rows, now_ist):
-    """ADDED 16 Nov: phone notification for each NEW wall (a wall is announced once a day per stock, side and wall price). Information only. Never raises."""
-    try:
-        topic = os.environ.get("NTFY_TOPIC", "").strip()
-        if not (WALL_ALERT_ON and NTFY_ON and topic and new_rows):
-            return
-        today = now_ist.strftime("%Y-%m-%d")
-        if _wall_alerted["date"] != today:
-            _wall_alerted.update(date=today, count=0)
-        if _wall_alerted["count"] >= WALL_ALERT_MAX:
-            return
-        import requests
-        sent = False
-        for grp, title, prio, tag in (([r for r in new_rows if r.get("match") == "MATCH"], "MATCH: {n} spurt stock(s) at a wall AND a zone", "high", "white_check_mark"),
-                                      ([r for r in new_rows if r.get("match") != "MATCH"], "{n} spurt stock(s) at a wall", "default", "brick")):
-            if not grp:
-                continue
-            lines = []
-            for r in sorted(grp, key=lambda x: -x["mult"])[:12]:
-                buy = r["side"] == "BUY"
-                zt = f"  AT {'SUPPORT ' + str(r.get('sup')) if r.get('at') == 'SUPPORT' else 'RESISTANCE ' + str(r.get('res'))}" if r.get("at") in ("SUPPORT", "RESISTANCE") else ""
-                cf = "  (CONFLICT with the zone)" if r.get("match") == "CONFLICT" else ""
-                lines.append(f"{r['symbol']}  {'BUY SIDE (support)' if buy else 'SELL SIDE (resistance)'} wall {r['price']:.2f}  price {r['ltp']:.2f} ({r['dist']:.2f}% away)  "
-                             f"{int(r['qty']):,} sh, {r['share']:g}% of side, {r['mult']:g}x avg" + zt + cf)
-            extra = f"\n+{len(grp) - 12} more on the /depth page" if len(grp) > 12 else ""
-            resp = requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + extra).encode("utf-8"), timeout=8,
-                                 headers={"Title": title.format(n=len(grp)), "Priority": prio, "Tags": tag})
-            if resp.status_code >= 300:
-                log.warning(f"Spurt10 wall ntfy refused: {resp.status_code} {resp.text[:150]}")
-            else:
-                sent = True
-        if not sent:
-            return
-        _wall_alerted["count"] += 1
-    except Exception as e:
-        log.warning(f"Spurt10 wall ntfy failed: {e}")
-
-
-def _wall_match(w):
-    """ADDED 16 Nov: "MATCH" = BUY SIDE wall while the stock is AT SUPPORT, or SELL SIDE wall while AT RESISTANCE (zone and order book agree);
-    "CONFLICT" = the opposite pairing; "" = the stock is not at a zone."""
-    at, side = w.get("at"), w.get("side")
-    if (side == "BUY" and at == "SUPPORT") or (side == "SELL" and at == "RESISTANCE"):
-        return "MATCH"
-    if (side == "BUY" and at == "RESISTANCE") or (side == "SELL" and at == "SUPPORT"):
-        return "CONFLICT"
-    return ""
-
-
-def _wall_scan(top, now_ist, sid_of):
-    """ADDED 16 Nov: after the cycle - 20-level depth of the top spurt stocks, list those AT A WALL, save to disk. Never raises."""
-    try:
-        if not WALL_ON:
-            return
-        pairs = [(r["symbol"], sid_of[r["symbol"]]) for r in top if r.get("symbol") in sid_of][:WALL_MAX_STOCKS]
-        res, note = _depth20_snapshot(pairs)
-        rows = []
-        for r in top:
-            sym = r.get("symbol")
-            d = res.get(sym)
-            if not d or not d.get("bids") or not d.get("asks"):
-                continue
-            ltp = float((_dsnap.get(sym) or {}).get("px") or r.get("price") or r.get("close") or 0)
-            w = _wall_eval(d, ltp)
-            if w:
-                w.update({"symbol": sym, "mult_spurt": r.get("multiple"), "at": r.get("at_zone") or "", "sup": r.get("support") or "", "res": r.get("resistance") or ""})
-                w["match"] = _wall_match(w)
-                rows.append(w)
-        rows.sort(key=lambda x: (0 if x.get("match") == "MATCH" else 1, -x["mult"]))
-        _wall_alert(_wall_log(rows, now_ist), now_ist)
-        out = {"run": now_ist.strftime("%Y-%m-%d %H:%M:%S IST"), "read": len(res), "asked": len(pairs), "note": note, "rows": rows}
-        os.makedirs(os.path.dirname(WALL_PATH), exist_ok=True)
-        tmp = WALL_PATH + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(out, f)
-        os.replace(tmp, WALL_PATH)
-        log.info(f"Spurt10: 20-level depth read for {len(res)} of {len(pairs)} stocks, {len(rows)} at a wall" + (f" ({note})" if note else ""))
-    except Exception as e:
-        log.warning(f"Spurt10: wall scan failed: {e}")
-
-
-def _load_walls():
-    try:
-        with open(WALL_PATH, "r") as f:
-            return json.load(f)
-    except Exception:
-        return None
-
-
-def _walls_section_html():
-    """ADDED 16 Nov: the 'Stocks at a wall' table shown at the top of /depth. Never raises."""
-    try:
-        w = _load_walls()
-        if not WALL_ON:
-            return ""
-        intro = (f'<div class="m">A <b>wall</b> = one price level holding at least {WALL_SHARE:g}% of that side\'s 20-level quantity (and {WALL_MULT:g}x the average level) within {WALL_DIST_PCT:g}% of the price. '
-                 '<b>MATCH</b> = BUY SIDE wall at a support zone, or SELL SIDE wall at a resistance zone (zone and order book agree, listed first); <b>CONFLICT</b> = the opposite pairing. '
-                 '<b style="color:#0a7d33">BUY SIDE</b> = big bid wall just below the price (support, buyers waiting). <b style="color:#c62828">SELL SIDE</b> = big ask wall just above the price (resistance, sellers waiting). '
-                 'Read from Dhan 20-level depth for the top spurt stocks every 10 minutes. Information only.</div>')
-        if not w:
-            return "<h2>Stocks at a wall</h2>" + intro + '<p class="m">No 20-level reading yet. It fills at the next 10-min cycle.</p>'
-        rows = w.get("rows") or []
-        body = ""
-        for i, r in enumerate(rows, 1):
-            buy = r["side"] == "BUY"
-            col, bgc = ("#0a7d33", "#d4f0dc") if buy else ("#c62828", "#f8d9d6")
-            tag = f'<td style="background:{bgc};text-align:left"><b style="color:{col}">{"BUY SIDE" if buy else "SELL SIDE"}</b> {"support" if buy else "resistance"}{" (both sides)" if r.get("both") else ""}</td>'
-            zi = r.get("at")
-            zt = f'AT SUPPORT {r.get("sup", "")}' if zi == "SUPPORT" else f'AT RESISTANCE {r.get("res", "")}' if zi == "RESISTANCE" else "-"
-            sym = r["symbol"]
-            lk = f'<a href="/depth/{sym}" target="_blank" rel="noopener" title="open the 20-level depth of this stock" style="color:inherit;text-decoration:none;border-bottom:1px dotted #888">'
-            ms = r.get("mult_spurt")
-            mt = r.get("match")
-            mtc = ('<td style="background:#2e9e4f;color:#fff"><b>MATCH</b></td>' if mt == "MATCH" else '<td style="background:#f3e3b0"><b>CONFLICT</b></td>' if mt == "CONFLICT" else "<td>-</td>")
-            trs = ' style="outline:2px solid #2e9e4f"' if mt == "MATCH" else ""
-            body += (f"<tr{trs}><td>{i}</td><td>{_tvl(sym)}</td><td>{r['ltp']:.2f}</td>{tag}{mtc}<td><b>{lk}{r['price']:.2f}</a></b></td><td>{r['dist']:.2f}%</td>"
-                     f"<td>{int(r['qty']):,}</td><td>{int(r['orders']):,}</td><td>{r['share']:g}%</td><td>{r['mult']:g}x</td>"
-                     f"<td>{'-' if r.get('bids_pct') is None else format(r['bids_pct'], '.1f') + '%'}</td><td>{'-' if not ms else format(float(ms), '.2f') + 'x'}</td><td style='text-align:left'>{zt}</td></tr>")
-        hdr = ("<tr><th>#</th><th>Symbol</th><th>Price</th><th>Direction</th><th>Zone match</th><th>Wall price</th><th>Distance</th><th>Wall qty</th><th>Orders</th>"
-               "<th>Share of side</th><th>x avg level</th><th>Bids % (20)</th><th>Spurt</th><th>Zone</th></tr>")
-        msg = (f'<div class="m">Run: {w.get("run")} &middot; 20-level depth read for {w.get("read")} of {w.get("asked")} top spurt stocks &middot; {len(rows)} at a wall'
-               + (f' &middot; <span style="color:#c62828">{w.get("note")}</span>' if w.get("note") else "") + ' &middot; <a href="/walls_history.csv">wall history CSV</a></div>')
-        return ("<h2>Stocks at a wall</h2>" + intro + msg + _wall_stats_html()
-                + ('<div class="w"><table class="sp">' + hdr + body + "</table></div>" if rows else '<p class="m">No top spurt stock stands at a wall right now.</p>'))
-    except Exception as e:
-        log.warning(f"Spurt10: walls section failed: {e}")
-        return ""
-
-
-# ---------------------------------------------------------------- ADDED 16 Nov: BTST candidates (buy today, sell tomorrow) - a section on /depth, not a new scanner
-BTST_ON = True                 # ADDED 16 Nov: rank the stocks that spurted today as BTST candidates (information only). False = off
-BTST_FROM_MIN = 14 * 60 + 25   # the candidate list is shown and refreshed every cycle from this time (minutes after midnight, IST)
-BTST_LOG_MIN = 15 * 60 + 15    # at the first cycle from this time the list is FROZEN, logged to results/btst_history.csv and one phone alert is sent
-BTST_MIN_SPURT = 3.0           # a stock must have reached this spurt multiple today
-BTST_MIN_TURNOVER = 5e7        # day turnover of at least Rs 5 crore (you must be able to sell at tomorrow's open)
-BTST_MIN_PRICE = 20.0
-BTST_MIN_POS = 70.0            # the price must sit in the top 30% of the day's high-low range (close position %)
-BTST_MIN_CHG = 0.5             # day change % must be within this band (not flat, not a runaway / circuit chase)
-BTST_MAX_CHG = 9.0
-BTST_TOP_N = 10
-BTST_STRONG_SCORE = 75         # score at or above this = STRONGEST
-BTST_PATH = os.path.join(os.path.dirname(__file__), "results", "btst_snapshot.json")
-BTST_HIST_PATH = os.path.join(os.path.dirname(__file__), "results", "btst_history.csv")
-BTST_COLS = ["date", "time", "symbol", "score", "strong", "price", "day_chg_pct", "close_pos_pct", "spurt_x", "turnover_cr", "bids_pct", "vs_vwap_pct", "zone", "wall",
-             "next_date", "next_open", "next_high", "next_low", "next_last", "gap_pct", "next_move_pct", "next_best_pct"]
-_btst = {}                     # {symbol: {px, hi, lo, op, vol, chg, avgp, bids}} filled by _fetch_quotes every cycle (all stocks)
-_btst_seen = {"date": None, "mult": {}}   # {symbol: best spurt multiple today}
-
-
-def _btst_score(sym, b, mult, zone_at, wall_side):
-    """(score 0-100, details) or None when the stock is left out. Heuristic, not tested: the history file is for checking it."""
-    try:
-        px, hi, lo, vol = b["px"], b["hi"], b["lo"], b["vol"]
-        if not (px and hi and lo and hi > lo and px >= BTST_MIN_PRICE):
-            return None
-        if _circ.get(sym) or _thin_now(sym) or sym in (news_symbols() or {}):
-            return None
-        turn = vol * (b.get("avgp") or px)
-        pos = (px - lo) / (hi - lo) * 100.0
-        chg = b.get("chg")
-        if turn < BTST_MIN_TURNOVER or pos < BTST_MIN_POS or chg is None or not (BTST_MIN_CHG <= chg <= BTST_MAX_CHG) or mult < BTST_MIN_SPURT:
-            return None
-        sc = (pos - BTST_MIN_POS) / (100.0 - BTST_MIN_POS) * 30.0                                   # close near the high of the day: up to 30
-        sc += 20 if mult >= 10 else 15 if mult >= 5 else 10                                         # spurt strength: 10 / 15 / 20
-        sc += 15 if 1.0 <= chg <= 6.0 else 8                                                        # healthy day move
-        vw = None
-        if b.get("avgp"):
-            vw = (px - b["avgp"]) / b["avgp"] * 100.0
-            sc += 10 if vw > 0 else 0                                                               # above the day's VWAP
-        bp = b.get("bids")
-        if bp is not None:
-            sc += 10 if bp >= 55 else 5 if bp >= 50 else 0                                          # buyers waiting
-        sc += 5 if turn >= 2.5e8 else 0                                                             # very liquid
-        sc += 5 if zone_at == "SUPPORT" else -15 if zone_at == "RESISTANCE" else 0                  # sitting on a resistance zone is a warning
-        sc += 10 if wall_side == "BUY" else -10 if wall_side == "SELL" else 0                       # waiting orders from the 20-level depth
-        return max(0.0, min(100.0, round(sc, 1))), {"pos": round(pos, 1), "chg": round(chg, 2), "turn_cr": round(turn / 1e7, 1), "bids": bp, "vw": None if vw is None else round(vw, 2)}
-    except Exception:
-        return None
-
-
-def _btst_read_hist():
-    import csv
-    try:
-        with open(BTST_HIST_PATH, newline="") as f:
-            return [dict(r) for r in csv.DictReader(f)]
-    except FileNotFoundError:
-        return []
-    except Exception:
-        return []
-
-
-def _btst_write_hist(rows):
-    import csv
-    os.makedirs(os.path.dirname(BTST_HIST_PATH), exist_ok=True)
-    tmp = BTST_HIST_PATH + ".tmp"
-    with open(tmp, "w", newline="") as f:
-        wr = csv.DictWriter(f, fieldnames=BTST_COLS, extrasaction="ignore")
-        wr.writeheader()
-        wr.writerows(rows)
-    os.replace(tmp, BTST_HIST_PATH)
-
-
-def _btst_fill_next_day(today):
-    """The first cycle of the next trading day: write that day's open / high / low / last next to each logged candidate (and keep updating them during that day)."""
-    hist = _btst_read_hist()
-    changed = False
-    for h in hist:
-        if h.get("date") and h["date"] < today and not h.get("next_date"):
-            h["next_date"] = today
-            changed = True
-        if h.get("next_date") != today:
-            continue
-        b = _btst.get(h.get("symbol"))
-        if not b or not b.get("px"):
-            continue
-        try:
-            p0 = float(h["price"])
-            if not h.get("next_open") and b.get("op"):
-                h["next_open"] = f"{b['op']:.2f}"
-            if b.get("hi"):
-                h["next_high"] = f"{b['hi']:.2f}"
-            if b.get("lo"):
-                h["next_low"] = f"{b['lo']:.2f}"
-            h["next_last"] = f"{b['px']:.2f}"
-            if h.get("next_open"):
-                h["gap_pct"] = f"{(float(h['next_open']) - p0) / p0 * 100.0:.2f}"
-            h["next_move_pct"] = f"{(b['px'] - p0) / p0 * 100.0:.2f}"
-            if b.get("hi"):
-                h["next_best_pct"] = f"{(b['hi'] - p0) / p0 * 100.0:.2f}"
-            changed = True
-        except Exception:
-            continue
-    if changed:
-        _btst_write_hist(hist)
-
-
-def _btst_alert(rows, now_ist):
-    try:
-        topic = os.environ.get("NTFY_TOPIC", "").strip()
-        if not (NTFY_ON and topic and rows):
-            return
-        lines = []
-        for r in rows[:6]:
-            lines.append(f"{'STRONGEST ' if r['strong'] else ''}{r['symbol']}  score {r['score']:g}  Rs {r['price']:.2f}  day {r['chg']:+.1f}%  close at {r['pos']:.0f}% of range  spurt {r['mult']:g}x"
-                         + (f"  AT {r['zone']}" if r.get("zone") else "") + (f"  {r['wall']} wall" if r.get("wall") else ""))
-        import requests
-        n_s = sum(1 for r in rows if r["strong"])
-        requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + "\nOvernight gap risk, no stop-loss carries overnight. Information only.").encode("utf-8"), timeout=8,
-                      headers={"Title": f"BTST candidates: {len(rows)}" + (f" ({n_s} strongest)" if n_s else ""), "Priority": "high" if n_s else "default", "Tags": "crescent_moon"})
-    except Exception as e:
-        log.warning(f"Spurt10 BTST ntfy failed: {e}")
-
-
-def _btst_update(top, now_ist, sid_of):
-    """ADDED 16 Nov: after every cycle - remember the stocks that spurted today, fill the next-day columns of earlier candidates, and from BTST_FROM_MIN rank today's candidates.
-    At BTST_LOG_MIN the list is frozen, logged to results/btst_history.csv and a phone alert is sent. Never raises."""
-    try:
-        if not BTST_ON:
-            return
-        today = now_ist.strftime("%Y-%m-%d")
-        mins = now_ist.hour * 60 + now_ist.minute
-        if _btst_seen["date"] != today:
-            _btst_seen.update(date=today, mult={})
-            try:                                                    # after a restart: today's spurt stocks from the history file
-                import pandas as _pd
-                if os.path.exists(HIST_PATH):
-                    _h = _pd.read_csv(HIST_PATH)
-                    _d = _h["date"].astype(str).str.replace(r"^(\d\d)-(\d\d)-(\d{4})$", r"\3-\2-\1", regex=True)
-                    for _r in _h[(_d == today) & (_h["multiple"] >= BTST_MIN_SPURT)].itertuples():
-                        if float(_r.multiple) > _btst_seen["mult"].get(_r.symbol, 0):
-                            _btst_seen["mult"][_r.symbol] = float(_r.multiple)
-            except Exception:
-                pass
-        for r in top:
-            if r.get("symbol") and (r.get("multiple") or 0) > _btst_seen["mult"].get(r["symbol"], 0):
-                _btst_seen["mult"][r["symbol"]] = float(r["multiple"])
-        _btst_fill_next_day(today)
-        if mins < BTST_FROM_MIN:
-            return
-        try:
-            with open(BTST_PATH, "r") as f:
-                cur = json.load(f)
-        except Exception:
-            cur = None
-        if cur and cur.get("date") == today and cur.get("frozen"):
-            return
-        zone_of = {r["symbol"]: (r.get("at_zone") or "") for r in top if r.get("symbol")}
-        walls = {}
-        try:
-            w = _load_walls()
-            if w:
-                walls = {x["symbol"]: x["side"] for x in (w.get("rows") or [])}
-        except Exception:
-            pass
-        rows = []
-        for sym, mult in _btst_seen["mult"].items():
-            b = _btst.get(sym)
-            if not b:
-                continue
-            res = _btst_score(sym, b, mult, zone_of.get(sym, ""), walls.get(sym, ""))
-            if res:
-                sc, det = res
-                rows.append({"symbol": sym, "score": sc, "strong": sc >= BTST_STRONG_SCORE, "price": b["px"], "chg": det["chg"], "pos": det["pos"], "mult": round(mult, 1),
-                             "turn_cr": det["turn_cr"], "bids": det["bids"], "vw": det["vw"], "zone": zone_of.get(sym, "") if zone_of.get(sym) in ("SUPPORT", "RESISTANCE") else "", "wall": walls.get(sym, "")})
-        rows.sort(key=lambda x: -x["score"])
-        rows = rows[:BTST_TOP_N]
-        frozen = mins >= BTST_LOG_MIN
-        snap = {"date": today, "run": now_ist.strftime("%Y-%m-%d %H:%M:%S IST"), "frozen": frozen, "rows": rows, "universe": len(_btst_seen["mult"])}
-        os.makedirs(os.path.dirname(BTST_PATH), exist_ok=True)
-        tmp = BTST_PATH + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(snap, f)
-        os.replace(tmp, BTST_PATH)
-        if frozen:
-            hist = _btst_read_hist()
-            if rows and not any(h.get("date") == today for h in hist):
-                for r in rows:
-                    hist.append({"date": today, "time": now_ist.strftime("%H:%M:%S"), "symbol": r["symbol"], "score": r["score"], "strong": "YES" if r["strong"] else "", "price": f"{r['price']:.2f}",
-                                 "day_chg_pct": r["chg"], "close_pos_pct": r["pos"], "spurt_x": r["mult"], "turnover_cr": r["turn_cr"], "bids_pct": "" if r["bids"] is None else r["bids"],
-                                 "vs_vwap_pct": "" if r["vw"] is None else r["vw"], "zone": r["zone"], "wall": r["wall"]})
-                _btst_write_hist(hist)
-                _btst_alert(rows, now_ist)
-            log.info(f"Spurt10: BTST list frozen with {len(rows)} candidate(s)")
-    except Exception as e:
-        log.warning(f"Spurt10: BTST step failed: {e}")
-
-
-def _btst_section_html():
-    """ADDED 16 Nov: 'BTST candidates' table for /depth plus the results so far from results/btst_history.csv. Never raises."""
-    try:
-        if not BTST_ON:
-            return ""
-        intro = ('<h2>BTST candidates (buy today, sell tomorrow)</h2>'
-                 f'<div class="m">Stocks that spurted {BTST_MIN_SPURT:g}x or more today, still liquid (turnover &ge; Rs {BTST_MIN_TURNOVER / 1e7:g} crore), no news, not near a circuit, price in the top {100 - BTST_MIN_POS:g}% of the day\'s range and up {BTST_MIN_CHG:g}-{BTST_MAX_CHG:g}% on the day. '
-                 'Score out of 100: close near the high, spurt strength, day move, above VWAP, Bids %, liquidity, zone (AT RESISTANCE lowers it) and the 20-level wall (BUY SIDE raises it, SELL SIDE lowers it). '
-                 f'<b>STRONGEST</b> = score {BTST_STRONG_SCORE} or more. Listed from {BTST_FROM_MIN // 60}:{BTST_FROM_MIN % 60:02d}, frozen and logged at {BTST_LOG_MIN // 60}:{BTST_LOG_MIN % 60:02d} IST. '
-                 'The scoring is a first guess: results below show whether it works. Overnight gap risk, no stop-loss carries overnight. Information only. <a href="/btst_history.csv">BTST history CSV</a></div>')
-        try:
-            with open(BTST_PATH, "r") as f:
-                s = json.load(f)
-        except Exception:
-            s = None
-        out = intro
-        if not s:
-            out += '<p class="m">No list yet. It appears from the first cycle after the start time.</p>'
-        else:
-            rows = s.get("rows") or []
-            body = ""
-            for i, r in enumerate(rows, 1):
-                st = '<b style="background:#2e9e4f;color:#fff;padding:1px 6px;border-radius:4px">STRONGEST</b> ' if r["strong"] else ""
-                zt = ("AT " + r["zone"]) if r.get("zone") else "-"
-                body += (f"<tr><td>{i}</td><td style='text-align:left'>{st}{_tvl(r['symbol'])}</td><td><b>{r['score']:g}</b></td><td>{r['price']:.2f}</td><td>{r['chg']:+.2f}%</td><td>{r['pos']:.0f}%</td>"
-                         f"<td>{r['mult']:g}x</td><td>{r['turn_cr']:g}</td><td>{'-' if r['bids'] is None else format(r['bids'], '.0f') + '%'}</td><td>{'-' if r['vw'] is None else format(r['vw'], '+.2f') + '%'}</td>"
-                         f"<td>{zt}</td><td>{r['wall'] or '-'}</td></tr>")
-            out += (f'<div class="m">Date {s.get("date")} &middot; last update {s.get("run")} &middot; ' + ("<b>FROZEN (logged)</b>" if s.get("frozen") else "still updating until the freeze time")
-                    + f' &middot; {s.get("universe")} stocks spurted today</div>')
-            out += ('<div class="w"><table class="sp"><tr><th>#</th><th>Symbol</th><th>Score</th><th>Price</th><th>Day %</th><th>Close in range</th><th>Spurt</th><th>Turnover Cr</th><th>Bids %</th><th>vs VWAP</th><th>Zone</th><th>Wall</th></tr>'
-                    + body + '</table></div>' if rows else '<p class="m">No stock passes all the BTST conditions right now.</p>')
-        hist = [h for h in _btst_read_hist() if h.get("next_move_pct") not in (None, "") and h.get("gap_pct") not in (None, "")]
-        done = [h for h in hist if h.get("next_date") and h.get("date") and h["next_date"] > h["date"]]
-        if done:
-            def _st(xs):
-                g = [float(x["gap_pct"]) for x in xs]
-                m = [float(x["next_move_pct"]) for x in xs]
-                return f"{len(xs)} trades: average gap {sum(g) / len(g):+.2f}%, gap up in {sum(1 for v in g if v > 0) * 100 // len(g)}%, average move to the latest price {sum(m) / len(m):+.2f}%"
-            parts = ["all candidates: " + _st(done)]
-            sg = [x for x in done if x.get("strong") == "YES"]
-            if sg:
-                parts.append("STRONGEST only: " + _st(sg))
-            out += '<div class="m"><b>BTST results so far</b> (' + " &middot; ".join(parts) + ", next-day price is the latest reading, not necessarily the close)</div>"
-        else:
-            out += '<div class="m">BTST results appear here from the day after the first logged list.</div>'
-        return out
-    except Exception as e:
-        log.warning(f"Spurt10: BTST section failed: {e}")
-        return ""
-
-
 def _parse_depth(q):
     """(spread %, total buy qty / total sell qty) from one marketfeed/quote row, or None when the depth fields are not there."""
     try:
@@ -934,7 +261,6 @@ def _fetch_quotes(uni):
     out, bad = {}, 0
     _depth.clear()
     _dsnap.clear()
-    _btst.clear()
     _circ.clear()
     for i in range(0, len(ids), 1000):
         chunk = ids[i:i + 1000]
@@ -963,15 +289,6 @@ def _fetch_quotes(uni):
                     _dsnap[sym] = {"px": px, "chg": chg, "vol": vol, "spread": dp[0], "offers": dp[2]}
                 except Exception:
                     pass
-            try:                                                    # ADDED 16 Nov: day high / low / open / VWAP of every stock, for the BTST ranking
-                _oh = q.get("ohlc") or {}
-                _nc = q.get("net_change")
-                _ap = float(q.get("average_price") or 0)
-                _btst[sym] = {"px": px, "vol": vol, "hi": float(_oh.get("high") or 0), "lo": float(_oh.get("low") or 0), "op": float(_oh.get("open") or 0),
-                              "chg": (round(float(_nc) / (px - float(_nc)) * 100.0, 2) if _nc is not None and (px - float(_nc)) > 0 else None),
-                              "avgp": _ap if _ap > 0 else None, "bids": (None if not dp or dp[2] is None else round(100.0 - dp[2], 1))}
-            except Exception:
-                pass
         time.sleep(1.1)
     if not out:
         raise RuntimeError("marketfeed/quote returned no usable rows (price/volume fields missing?)")
@@ -981,19 +298,12 @@ def _fetch_quotes(uni):
     return out
 
 
-def _spurt_bars(df5, as_of):
-    """Closed candles of the main volume spurt (SPURT_TF minutes) built from Dhan 5-minute candles."""
-    if SPURT_TF <= 5:
-        return ls.drop_forming_bars(df5, 5, as_of)
-    return ls.drop_forming_bars(ls.build_merged_bars(df5, SPURT_TF // 5), SPURT_TF, as_of)
-
-
 def _shortlist(quotes, now_ist):
     """Pick the busiest stocks of the last 10 min (or of the day, on the first cycle)."""
     today = now_ist.strftime("%Y-%m-%d")
     if _snap["date"] != today:
         _snap.update(date=today, ts=None, vol={})
-    elapsed_bars = max(1.0, ((now_ist.hour * 60 + now_ist.minute) - (9 * 60 + 15)) / float(SPURT_TF))
+    elapsed_bars = max(1.0, ((now_ist.hour * 60 + now_ist.minute) - (9 * 60 + 15)) / 10.0)
     cand = []
     for sym, (px, vol) in quotes.items():
         if px < MIN_PRICE or vol <= 0:
@@ -1088,7 +398,7 @@ def _tvl(sym):
 def _score_symbol(sym, sid):
     as_of = pd.Timestamp(datetime.now(timezone.utc).replace(tzinfo=None))
     df5 = ls.fetch_intraday_history(sid, "NSE_EQ", 5, HISTORY_DAYS)
-    df = _spurt_bars(df5, as_of)
+    df = ls.drop_forming_bars(ls.build_merged_bars(df5, 2), 10, as_of)
     if df is None or len(df) < SMA_LEN + 1:
         return None
     vol = df["volume"].to_numpy(dtype=float)
@@ -1111,29 +421,29 @@ def _score_symbol(sym, sid):
     except Exception:
         gap = {}
     zdf = df                                                          # candles the support / resistance zones are built on
-    if ZONE_TF != SPURT_TF:
+    if ZONE_TF != 10:
         try:
             zdf15 = ls.drop_forming_bars(ls.build_merged_bars(df5, ZONE_TF // 5), ZONE_TF, as_of)
             if zdf15 is not None and len(zdf15) >= 30:
                 zdf = zdf15
         except Exception as e:
             log.warning(f"Spurt10 {ZONE_TF}m zone candles failed for {sym}, using 10m: {e}")
-    sdf = df                                                          # ADDED 5 Nov: candles the Spurt SELL rule / tracker run on (10-min since 11 Nov, like the TradingView indicator VS SELL; spurt_sell_live.BASE_TF)
+    sdf = df                                                          # ADDED 5 Nov: candles the Spurt SELL rule / tracker run on (15-min, like the TradingView indicator; spurt_sell_live.BASE_TF)
     try:
         import spurt_sell_live as _ssl
-        if _ssl.BASE_TF != SPURT_TF:
+        if _ssl.BASE_TF != 10:
             _s15 = ls.drop_forming_bars(ls.build_merged_bars(df5, _ssl.BASE_TF // 5), _ssl.BASE_TF, as_of)
             if _s15 is not None and len(_s15) >= _ssl.AVG_LEN + 3:
                 sdf = _s15
             else:
-                sdf = None                                            # not enough BASE_TF candles yet: no SELL check for this stock this cycle
+                sdf = None                                            # not enough 15-min candles yet: no SELL check for this stock this cycle
     except Exception as e:
         log.warning(f"Spurt10 SELL candles failed for {sym}: {e}")
     return {
         **gap,
         "_zones": _secA_zones(zdf),
         "_df5": df5, "_as_of": as_of,
-        "_zone_tf": (ZONE_TF if zdf is not df else SPURT_TF),
+        "_zone_tf": (ZONE_TF if zdf is not df else 10),
         "_trk": _trk_check(sdf, sym, round((close / prev_close - 1) * 100, 2) if prev_close == prev_close else None),   # ADDED: spurt tracker (spurt_sell_live.py)
         "_sell": _sell_check(sdf, sym, round((close / prev_close - 1) * 100, 2) if prev_close == prev_close else None),   # ADDED: spurt -> red candle SELL rule (spurt_sell_live.py)
         "symbol": sym,
@@ -1211,7 +521,7 @@ def _send_alerts(rows, now_ist):
     try:
         import requests
         resp = requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + extra).encode("utf-8"), timeout=8,
-                             headers={"Title": f"Volume spurt >= {ALERT_MULT:g}x ({hits[0]['candle']} candle)", "Priority": "default",
+                             headers={"Title": f"Volume spurt >= {ALERT_MULT:g}x ({hits[0]['candle']} candle)", "Priority": "high",
                                       "Tags": "chart_with_upwards_trend"})
         if resp.status_code >= 300:
             log.warning(f"Spurt10 ntfy refused: {resp.status_code} {resp.text[:150]}")
@@ -1304,30 +614,6 @@ def _watch_rows(top, now_ist, sid_of):
     return out
 
 
-ZONE_NEEDS_REJ = True        # ADDED 8 Nov: the "Spurt stock at resistance / support" alert only when the closed candle is a rejection candle (wick >= WICK_PCT; RED at resistance, GREEN at support); False = old behaviour
-
-
-def _zone_rej_ok(r, at):
-    """True when the stock's last closed candle (CAND_TF min) has a wick of WICK_PCT % or more away from the zone and the right colour:
-    resistance -> upper wick + RED candle, support -> lower wick + GREEN candle. A stock without a candle (watch-list row) does not pass."""
-    try:
-        if CAND_TF == 15 and r.get("c15"):
-            c15 = r["c15"]
-            o, h, l, c = c15["o"], c15["h"], c15["l"], c15["c"]
-        elif r.get("ohlc"):
-            o, h, l, c = r["ohlc"][:4]
-        else:
-            return False
-        rng = h - l
-        if rng <= 0:
-            return False
-        if at == "RESISTANCE":
-            return (h - max(o, c)) / rng * 100.0 >= WICK_PCT and c < o
-        return (min(o, c) - l) / rng * 100.0 >= WICK_PCT and c > o
-    except Exception:
-        return False
-
-
 def _send_zone_alerts(top, now_ist):
     """ADDED: one phone notification per cycle for every stock of the top-30 spurt table that is AT a support or resistance zone
     (the same cells that are highlighted on the page). A stock is announced once per day per zone (it is announced again only if
@@ -1351,8 +637,6 @@ def _send_zone_alerts(top, now_ist):
         key = (r["symbol"], at, zone)
         if key in _zone_alerted["keys"]:
             continue
-        if ZONE_NEEDS_REJ and not _zone_rej_ok(r, at):          # CHANGED 8 Nov: same rule as the other rejection alerts
-            continue
         hits.append((r, at, zone, key))
     if not hits:
         return
@@ -1371,7 +655,7 @@ def _send_zone_alerts(top, now_ist):
     try:
         import requests
         resp = requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + extra).encode("utf-8"), timeout=8,
-                             headers={"Title": title, "Priority": "default", "Tags": "bell"})
+                             headers={"Title": title, "Priority": "high", "Tags": "bell"})
         if resp.status_code >= 300:
             log.warning(f"Spurt10 zone ntfy refused: {resp.status_code} {resp.text[:150]}")
             return
@@ -1382,6 +666,151 @@ def _send_zone_alerts(top, now_ist):
         _zone_alerted["keys"].add(k)
     _zone_alerted["count"] += 1
     log.info(f"Spurt10 zone alert sent for {len(hits)} stock(s)")
+
+
+# ---------------------------------------------------------------- MULTI-TIMEFRAME ZONE alert  - ADDED 25 Nov (named by Khagen)
+# A stock that is AT a support / resistance zone gets a normal zone alert (above). THIS alert is separate and fires only when the price is at a zone of the SAME kind on at least MTF_MIN time
+# frames out of 10m, 15m, 30m, 1h, 3h and Daily (the same order-block zones as everywhere else, spurt_zones.live_zones on each time frame's own candles). "At" = inside the zone or within
+# ZONE_NEAR_PCT % of it. It only looks at stocks the zone alert already found AT a zone (top-30 table + watch list), so the extra downloads are few: 1h candles (also make the 3h ones) and
+# the daily candles, each once per stock per day. A stock is announced once per day per kind (support / resistance). Read-only: only sends a notification.
+MTF_ON = True
+MTF_MIN = 3
+MTF_TFS = ((10, "10m"), (15, "15m"), (30, "30m"), (60, "1h"), (180, "3h"), (0, "Daily"))
+MTF_ALERT_MAX = 40
+_mtf = {"date": None, "keys": set(), "count": 0, "slow": {}}
+MTF_STATE = os.path.join(RESULTS_DIR, "spurt10_mtf_state.json")      # saved on the persistent disk: a redeploy / restart never repeats an alert already sent today
+
+
+def _mtf_save():
+    try:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+        with open(MTF_STATE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"date": _mtf["date"], "count": _mtf["count"], "keys": [list(k) for k in _mtf["keys"]]}, f)
+        os.replace(MTF_STATE + ".tmp", MTF_STATE)
+    except Exception as e:
+        log.warning(f"Spurt10 mtf state save failed: {e}")
+
+
+def _mtf_load():
+    try:
+        with open(MTF_STATE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        _mtf.update(date=d.get("date"), count=int(d.get("count", 0)), keys={tuple(k) for k in (d.get("keys") or [])})
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log.warning(f"Spurt10 mtf state load failed: {e}")
+
+
+_mtf_load()
+
+
+def _mtf_zone_sets(sym, sid, d5):
+    """{label -> [zones]} for every time frame; a time frame that cannot be built is left out."""
+    out = {}
+    nowu = pd.Timestamp(datetime.utcnow())
+    for tf, lab in MTF_TFS[:3]:
+        try:
+            d = ls.drop_forming_bars(ls.build_merged_bars(d5, tf // 5), tf, nowu)
+            if d is not None and len(d) >= 30:
+                out[lab] = _secA_zones(d)
+        except Exception as e:
+            log.warning(f"Spurt10 mtf {lab} zones failed for {sym}: {e}")
+    slow = _mtf["slow"].get(sym)
+    if slow is None:
+        h60 = dly = None
+        try:
+            h60 = ls.fetch_intraday_history(sid, "NSE_EQ", 60, 40)
+        except Exception as e:
+            log.warning(f"Spurt10 mtf 1h candles failed for {sym}: {e}")
+        try:
+            dly = ls.fetch_daily_history_cached(sym, sid, "NSE_EQ")
+        except Exception as e:
+            log.warning(f"Spurt10 mtf daily candles failed for {sym}: {e}")
+        slow = _mtf["slow"][sym] = (h60, dly)
+    h60, dly = slow
+    try:
+        if h60 is not None and len(h60):
+            d = ls.drop_forming_bars(h60, 60, nowu)
+            if d is not None and len(d) >= 30:
+                out["1h"] = _secA_zones(d)
+            d3 = ls.drop_forming_bars(ls.build_merged_bars(h60, 3), 180, nowu)
+            if d3 is not None and len(d3) >= 30:
+                out["3h"] = _secA_zones(d3)
+    except Exception as e:
+        log.warning(f"Spurt10 mtf 1h / 3h zones failed for {sym}: {e}")
+    try:
+        if dly is not None and len(dly):
+            dd = dly[[pd.Timestamp(t).date() < datetime.now(IST).date() for t in dly.index]]          # closed days only
+            if len(dd) >= 30:
+                out["Daily"] = _secA_zones(dd.tail(500))
+    except Exception as e:
+        log.warning(f"Spurt10 mtf daily zones failed for {sym}: {e}")
+    return out
+
+
+def _mtf_match(zsets, price, kind):
+    """Labels of the time frames that have a zone of this kind the price is AT, plus the lowest / highest edge of those zones."""
+    near = ZONE_NEAR_PCT / 100.0
+    labs, los, his = [], [], []
+    for _tf, lab in MTF_TFS:
+        for z in zsets.get(lab, []):
+            if z.get("type") == kind and z["lo"] * (1 - near) <= price <= z["hi"] * (1 + near):
+                labs.append(lab)
+                los.append(z["lo"])
+                his.append(z["hi"])
+                break
+    return labs, (min(los) if los else None), (max(his) if his else None)
+
+
+def _send_mtf_alerts(rows, now_ist, sid_of):
+    """One phone notification per cycle for the stocks that are AT a zone of the same kind on at least MTF_MIN time frames. Never raises."""
+    try:
+        topic = os.environ.get("NTFY_TOPIC", "").strip()
+        if not (MTF_ON and ZONE_ALERT_ON and topic):
+            return
+        today = now_ist.strftime("%Y-%m-%d")
+        if _mtf["date"] != today:
+            _mtf.update(date=today, keys=set(), count=0, slow={})
+        if _mtf["count"] >= MTF_ALERT_MAX or now_ist.hour * 60 + now_ist.minute > WATCH_UNTIL_MIN:
+            return
+        hits, seen = [], set()
+        for r in rows:
+            at = r.get("at_zone")
+            sym = r.get("symbol")
+            if at not in ("SUPPORT", "RESISTANCE") or not sym or sym in seen or (sym, at) in _mtf["keys"] or sym not in sid_of or not r.get("price"):
+                continue
+            seen.add(sym)
+            df5 = ls.fetch_intraday_history(sid_of[sym], "NSE_EQ", 5, HISTORY_DAYS)
+            if df5 is None or not len(df5):
+                continue
+            zsets = _mtf_zone_sets(sym, sid_of[sym], df5)
+            labs, lo, hi = _mtf_match(zsets, float(r["price"]), at)
+            if len(labs) >= MTF_MIN:
+                hits.append((r, at, labs, lo, hi))
+        if not hits:
+            return
+        hits.sort(key=lambda h: (-len(h[2]), -h[0].get("multiple", 0)))
+        lines = []
+        for r, at, labs, lo, hi in hits[:12]:
+            chg = r.get("candle_chg_pct")
+            lines.append(f"{at}  {r['symbol']}  Rs {r['price']:.2f}  zone {lo:g}-{hi:g}  on {len(labs)} time frames: {' + '.join(labs)}"
+                         + (f"  spurt {r['multiple']:.1f}x" if r.get("multiple") else "") + (f"  candle {chg:+.2f}%" if chg is not None else ""))
+        extra = f"\n+{len(hits) - 12} more" if len(hits) > 12 else ""
+        title = f"ZONE ON {MTF_MIN}+ TIME FRAMES ({len(hits)})"
+        import requests
+        resp = requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + extra).encode("utf-8"), timeout=8,
+                             headers={"Title": title, "Priority": "urgent", "Tags": "rotating_light"})
+        if resp.status_code >= 300:
+            log.warning(f"Spurt10 mtf ntfy refused: {resp.status_code} {resp.text[:150]}")
+            return
+        for r, at, _l, _a, _b in hits:
+            _mtf["keys"].add((r["symbol"], at))
+        _mtf["count"] += 1
+        _mtf_save()
+        log.info(f"Spurt10 multi-timeframe zone alert sent for {len(hits)} stock(s)")
+    except Exception as e:
+        log.warning(f"Spurt10 multi-timeframe zone step failed: {e}")
 
 
 # ---------------------------------------------------------------- run + output
@@ -1438,7 +867,7 @@ def _send_offers_alerts(top, now_ist):
     try:
         import requests
         resp = requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + extra).encode("utf-8"), timeout=8,
-                             headers={"Title": f"Selling pressure above {OFFERS_ALERT_PCT:g}% at a zone (spurt stocks)" if OFFERS_ONLY_AT_ZONE else f"Selling pressure above {OFFERS_ALERT_PCT:g}% (spurt stocks)", "Priority": "default",
+                             headers={"Title": f"Selling pressure above {OFFERS_ALERT_PCT:g}% at a zone (spurt stocks)" if OFFERS_ONLY_AT_ZONE else f"Selling pressure above {OFFERS_ALERT_PCT:g}% (spurt stocks)", "Priority": "high",
                                       "Tags": "chart_with_downwards_trend"})
         if resp.status_code >= 300:
             log.warning(f"Spurt10 offers ntfy refused: {resp.status_code} {resp.text[:150]}")
@@ -1455,7 +884,7 @@ def _send_offers_alerts(top, now_ist):
 CAND_TF = 15                 # ADDED 4 Nov: candle size (minutes, 10 or 15) used by the rejected-at-resistance, clean rejection and engulfing sections (15 = closed 15-min candles, 10 = as before)
 WICK_ON = True               # ADDED: phone alert + table when a spurt stock's closed 15 (CAND_TF)-min candle is rejected at a resistance zone with a long upper wick
 WICK_SPURT_MULT = 10.0       # a "spurt stock" = reached this multiple (x the 50-candle volume average) at any time today
-WICK_PCT = 70.0              # CHANGED 8 Nov (was 60): upper wick of the CAND_TF-min candle >= this % of its high-low range; the rejection candle must also be RED (close below open)
+WICK_PCT = 60.0              # upper wick of the CAND_TF-min candle >= this % of its high-low range
 WICK_UNTIL_MIN = 15 * 60 + 15  # no wick alerts after 15:15 IST
 WICK_WATCH_MAX = 100         # most spurt stocks followed at once
 WICK_ALERT_MAX = 40          # safety cap on these notifications per day
@@ -1520,7 +949,7 @@ def _wick_eval(o, h, l, c, res):
         lo, hi = (float(x) for x in str(res).split("-"))
         wick = (h - max(o, c)) / rng * 100.0
         near = ZONE_NEAR_PCT / 100.0
-        if wick >= WICK_PCT and c < o and h >= lo * (1 - near) and c <= hi:        # CHANGED 8 Nov: red candle only
+        if wick >= WICK_PCT and h >= lo * (1 - near) and c <= hi:
             return round(wick, 1)
     except Exception:
         pass
@@ -1636,7 +1065,7 @@ def _wick_html():
         rows = list(_wick["hits"])
         head = (f'<h2>Spurt stocks rejected at resistance &mdash; upper wick &ge; {WICK_PCT:g}% &middot; spurt &ge; {WICK_SPURT_MULT:g}x ({len(rows)})</h2>'
                 f'<div class="m">A stock that reached {WICK_SPURT_MULT:g}x today, whose closed {CAND_TF}-min candle touched its resistance zone ({ZONE_TF}m zones), has an upper wick of '
-                f'{WICK_PCT:g}% or more of the candle, is a RED candle (close below open) and closed at / below the zone top. A phone alert is sent for each (until 15:15 IST). Information only.</div>')
+                f'{WICK_PCT:g}% or more of the candle and closed at / below the zone top. A phone alert is sent for each (until 15:15 IST). Information only.</div>')
         if not rows:
             return head + '<div class="m">None yet today.</div>'
         body = "".join(f"<tr><td>{x['candle']}</td><td>{_tvl(x['symbol'])}</td><td>{x['price']:.2f}</td><td><b>{x['wick']:.0f}%</b></td><td>{x['resistance']}</td>"
@@ -1649,7 +1078,7 @@ def _wick_html():
 
 # ---------------------------------------------------------------- ADDED: clean rejection candles at resistance / support (spurt stocks)
 CLEAN_ON = True              # phone alert + table: a followed spurt stock's closed 10-min candle touches a zone and shows a clean rejection. False = off
-CLEAN_WICK_PCT = 70.0        # CHANGED 8 Nov (was 60): the rejection wick must be MORE than this % of the candle's high-low range; resistance rejection candle must be RED, support rejection candle must be GREEN
+CLEAN_WICK_PCT = 60.0        # the rejection wick must be MORE than this % of the candle's high-low range
 CLEAN_OPP_MAX_PCT = 5.0      # the opposite wick must be at most this % of the range ("no wick on the other side"; 0 = strictly none)
 CLEAN_VOL_X = 1.0           # the rejection candle's volume must be MORE than this x the previous candle's volume (1.0 = any increase)
 CLEAN_ALERT_MAX = 40         # safety cap on these notifications per day (each kind)
@@ -1669,9 +1098,9 @@ def _clean_eval(o, h, l, c, zone, kind, vol=None, prev=None):
         up = (h - max(o, c)) / rng * 100.0
         dn = (min(o, c) - l) / rng * 100.0
         near = ZONE_NEAR_PCT / 100.0
-        if kind == "R" and up > CLEAN_WICK_PCT and dn <= CLEAN_OPP_MAX_PCT and c < o and h >= lo * (1 - near) and c <= hi:        # resistance rejection: RED candle
+        if kind == "R" and up > CLEAN_WICK_PCT and dn <= CLEAN_OPP_MAX_PCT and h >= lo * (1 - near) and c <= hi:
             return round(up, 1), round(dn, 1), vr
-        if kind == "S" and dn > CLEAN_WICK_PCT and up <= CLEAN_OPP_MAX_PCT and c > o and l <= hi * (1 + near) and c >= lo:        # support rejection: GREEN candle
+        if kind == "S" and dn > CLEAN_WICK_PCT and up <= CLEAN_OPP_MAX_PCT and l <= hi * (1 + near) and c >= lo:
             return round(dn, 1), round(up, 1), vr
     except Exception:
         pass
@@ -1734,7 +1163,7 @@ def _clean_html():
                 ("R", "Clean top rejection at resistance", "Upper wick", "Resistance zone",
                  f"candle touched the resistance zone, upper wick more than {CLEAN_WICK_PCT:g}% of the candle and almost no lower wick (at most {CLEAN_OPP_MAX_PCT:g}%), and volume more than {CLEAN_VOL_X:g}x the previous candle"),
                 ("S", "Clean bottom rejection at support", "Lower wick", "Support zone",
-                 f"candle touched the support zone, lower wick more than {CLEAN_WICK_PCT:g}% of the candle and almost no upper wick (at most {CLEAN_OPP_MAX_PCT:g}%), and a GREEN candle, and volume more than {CLEAN_VOL_X:g}x the previous candle")):
+                 f"candle touched the support zone, lower wick more than {CLEAN_WICK_PCT:g}% of the candle and almost no upper wick (at most {CLEAN_OPP_MAX_PCT:g}%), and volume more than {CLEAN_VOL_X:g}x the previous candle")):
             rows = [x for x in _clean["hits"] if x.get("kind") == kind]
             out += (f'<h2>{head} &mdash; spurt stocks &ge; {WICK_SPURT_MULT:g}x ({len(rows)})</h2>'
                     f'<div class="m">Closed {CAND_TF}-min candle of a stock that reached {WICK_SPURT_MULT:g}x today: {note}. Zones are the {ZONE_TF}m order-block zones. '
@@ -1814,7 +1243,7 @@ def _engulf_alerts(now_ist):
         try:
             import requests
             resp = requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + extra).encode("utf-8"), timeout=8,
-                                 headers={"Title": f"{title} ({len(hs)})", "Priority": "urgent", "Tags": tag})
+                                 headers={"Title": f"{title} ({len(hs)})", "Priority": "high", "Tags": tag})
             if resp.status_code >= 300:
                 log.warning(f"Spurt10 engulfing ntfy refused: {resp.status_code} {resp.text[:150]}")
                 continue
@@ -1848,396 +1277,6 @@ def _engulf_html():
     except Exception:
         return ""
 
-
-
-# ---------------------------------------------------------------- ADDED 16 Nov: STRONG breakout signal (consolidation box + volume + SMA 9/21/60 + zone / wall check) on spurt stocks
-# Same box rule as the CONSOL BOX indicator (CONSOLIDATION_BOX.pine): the last STRONG_N 5-min candles inside a range of at most STRONG_ATR x ATR(14), volume inside the box below
-# its average, then the first candle that CLOSES outside the box with volume >= STRONG_VOLX x average and a body >= STRONG_BODY % of its range. On top of that the candle
-# must close beyond ALL THREE of SMA 9, SMA 21 and SMA 60. A phone alert is sent only when the move is NOT running into an opposite zone / wall (those are listed as CAUTION).
-# Followed stocks = the spurt stocks already followed by the wick / engulfing checks (reached WICK_SPURT_MULT x today). Read-only: it changes no other signal.
-STRONG_ON = True
-STRONG_N = 12
-STRONG_ATR = 3.0
-STRONG_MAXLEN = 80
-STRONG_DRY = True
-STRONG_VOLN = 50
-STRONG_VOLX = 1.5
-STRONG_BODY = 50.0
-STRONG_ALERT_MAX = 40
-STRONG_CSV = os.path.join(RESULTS_DIR, "strong_signals_history.csv")
-STRONG_COLS = ["date", "candle", "tf", "symbol", "dir", "price", "box_low", "box_high", "box_candles", "vol_x", "body_pct", "sma9", "sma21", "sma60", "zone", "wall", "verdict", "caution",
-               "stop_pct", "spurt_x", "alert", "ret_10m", "ret_30m", "ret_60m", "best_pct", "worst_pct", "result"]
-_strong = {"date": None, "keys": set(), "hits": [], "count": 0}
-
-
-def _box_breakouts(df):
-    """Python copy of the box rule of CONSOLIDATION_BOX.pine on a 5-min dataframe (open, high, low, close, volume). Returns one dict per CONFIRMED breakout:
-    {i, dir, lo, hi, n, vol_x, body}. Never raises."""
-    out = []
-    try:
-        n = len(df)
-        if n < STRONG_N + 20:
-            return out
-        o, h, l, c, v = (df[k].astype(float).values for k in ("open", "high", "low", "close", "volume"))
-        pc = np.concatenate(([np.nan], c[:-1]))
-        tr = np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc)))
-        tr[0] = h[0] - l[0]
-        atr = np.full(n, np.nan)
-        if n >= 14:
-            atr[13] = tr[:14].mean()
-            for i in range(14, n):
-                atr[i] = (atr[i - 1] * 13 + tr[i]) / 14.0
-        s = pd.Series
-        vol_avg = s(v).rolling(STRONG_VOLN).mean().values
-        vol_box = s(v).rolling(STRONG_N).mean().values
-        hi_n = s(h).rolling(STRONG_N).max().values
-        lo_n = s(l).rolling(STRONG_N).min().values
-        box = None
-        last_end = -1000
-        for i in range(n):
-            if box is None:
-                if i >= STRONG_N and not np.isnan(atr[i]) and (hi_n[i] - lo_n[i]) <= atr[i] * STRONG_ATR \
-                        and ((not STRONG_DRY) or (not np.isnan(vol_avg[i]) and vol_box[i] < vol_avg[i])) and i - last_end >= STRONG_N:
-                    box = (hi_n[i], lo_n[i], i - STRONG_N + 1)
-                continue
-            bhi, blo, st = box
-            up, dn = c[i] > bhi, c[i] < blo
-            if up or dn:
-                rng = h[i] - l[i]
-                body = abs(c[i] - o[i]) / rng * 100.0 if rng > 0 else 0.0
-                va = vol_avg[i]
-                if not np.isnan(va) and va > 0 and v[i] >= va * STRONG_VOLX and body >= STRONG_BODY:
-                    out.append({"i": i, "dir": "UP" if up else "DOWN", "lo": float(blo), "hi": float(bhi), "n": int(i - st), "vol_x": round(float(v[i] / va), 1), "body": round(float(body))})
-                box = None
-                last_end = i
-            elif i - st > STRONG_MAXLEN:
-                box = None
-                last_end = i
-    except Exception as e:
-        log.warning(f"Spurt10 strong: box scan failed: {e}")
-    return out
-
-
-def _strong_fmt(x):
-    return "" if x is None else f"{x:.2f}"
-
-
-def _strong_load(today):
-    import csv
-    rows = []
-    try:
-        with open(STRONG_CSV, newline="") as f:
-            rows = [dict(r) for r in csv.DictReader(f)]
-    except FileNotFoundError:
-        pass
-    except Exception as e:
-        log.warning(f"Spurt10 strong: history read failed: {e}")
-    return rows
-
-
-def _strong_save(allrows, today_rows, today):
-    import csv
-    try:
-        rows = [r for r in allrows if r.get("date") != today] + today_rows
-        os.makedirs(RESULTS_DIR, exist_ok=True)
-        tmp = STRONG_CSV + ".tmp"
-        with open(tmp, "w", newline="") as f:
-            wr = csv.DictWriter(f, fieldnames=STRONG_COLS, extrasaction="ignore")
-            wr.writeheader()
-            wr.writerows(rows)
-        os.replace(tmp, STRONG_CSV)
-    except Exception as e:
-        log.warning(f"Spurt10 strong: history write failed: {e}")
-
-
-def _strong_follow(hit, d5):
-    """Fill ret_10m / ret_30m / ret_60m (% move after the signal candle in the signal's direction, + = it worked) and best / worst from the 5-min candles. Never raises."""
-    try:
-        t0 = pd.Timestamp(hit["_ts"])
-        sign = 1 if hit["dir"] == "UP" else -1
-        px = float(hit["price"])
-        later = d5[d5.index > t0]
-        if len(later) == 0:
-            return
-        for col, mins in (("ret_10m", 10), ("ret_30m", 30), ("ret_60m", 60)):
-            if hit.get(col) in ("", None):
-                tt = t0 + pd.Timedelta(minutes=mins)
-                sel = later[later.index <= tt]
-                if len(sel) and later.index[-1] >= tt:
-                    hit[col] = f"{(float(sel['close'].iloc[-1]) - px) / px * 100.0 * sign:.2f}"
-        hi, lo = float(later["high"].max()), float(later["low"].min())
-        best, worst = ((hi - px) / px * 100.0, (lo - px) / px * 100.0) if sign == 1 else ((px - lo) / px * 100.0, (px - hi) / px * 100.0)
-        hit["best_pct"], hit["worst_pct"] = f"{best:.2f}", f"{worst:.2f}"
-        if hit.get("ret_30m") not in ("", None):
-            hit["result"] = "WORKED" if float(hit["ret_30m"]) > 0 else "FAILED"
-    except Exception:
-        pass
-
-
-def _strong_update(top, now_ist, sid_of):
-    """Runs once per cycle after the other spurt checks. Never raises."""
-    try:
-        if not STRONG_ON:
-            return
-        today = now_ist.strftime("%Y-%m-%d")
-        allrows = _strong_load(today)
-        if _strong["date"] != today:
-            _strong.update(date=today, keys=set(), hits=[], count=0)
-            for r in allrows:
-                if r.get("date") == today:
-                    r["_ts"] = r.get("_ts") or ""
-                    _strong["hits"].append(r)
-                    _strong["keys"].add((r["symbol"], r["candle"], r["dir"], r.get("tf") or "5"))
-        if now_ist.hour * 60 + now_ist.minute > WICK_UNTIL_MIN + 15:
-            return
-        syms = dict(_wick.get("syms") or {})
-        for r in top:
-            if r.get("multiple", 0) >= WICK_SPURT_MULT and r.get("symbol") not in syms:
-                syms[r["symbol"]] = {"since": r.get("candle", ""), "mult": r["multiple"]}
-        todo = [s for s in syms if s in sid_of and not _thin_now(s)]
-        if not todo:
-            return
-        as_of = pd.Timestamp(datetime.now(timezone.utc).replace(tzinfo=None))
-        walls = {}
-        for w in ((_load_walls() or {}).get("rows") or []):
-            walls[w.get("symbol")] = w.get("side")
-
-        def one(sym):
-            try:
-                df5 = ls.fetch_intraday_history(sid_of[sym], "NSE_EQ", 5, HISTORY_DAYS)
-                d5 = ls.drop_forming_bars(df5, 5, as_of)
-                if d5 is None or len(d5) < STRONG_N + 20:
-                    return None
-                try:
-                    d15 = ls.drop_forming_bars(ls.build_merged_bars(df5, 3), 15, as_of)           # the 15-minute candles, built from the same 5-minute download
-                except Exception:
-                    d15 = None
-                res = []
-                zdf = None
-                for tf, dd in ((5, d5), (15, d15)):                                 # the box rule runs on BOTH timeframes: 5 min and 15 min
-                    if dd is None or len(dd) < STRONG_N + 20:
-                        continue
-                    evs = [e for e in _box_breakouts(dd) if e["i"] >= len(dd) - 2]  # the last two closed candles of this timeframe (the scan runs every 10 min)
-                    c = dd["close"].astype(float)
-                    s9, s21, s60 = c.rolling(9).mean(), c.rolling(21).mean(), c.rolling(60).mean()
-                    for e in evs:
-                        i = e["i"]
-                        cl = float(c.iloc[i])
-                        up = e["dir"] == "UP"
-                        if np.isnan(s9.iloc[i]) or np.isnan(s21.iloc[i]) or np.isnan(s60.iloc[i]):
-                            continue
-                        if (up and not (cl > s9.iloc[i] and cl > s21.iloc[i] and cl > s60.iloc[i])) or ((not up) and not (cl < s9.iloc[i] and cl < s21.iloc[i] and cl < s60.iloc[i])):
-                            continue                                                # must close beyond ALL THREE SMAs (9, 21, 60) of this timeframe
-                        ts = dd.index[i]
-                        if _ist(ts).strftime("%Y-%m-%d") != today:
-                            continue
-                        zone = ""
-                        try:
-                            if zdf is None:
-                                zdf = ls.drop_forming_bars(ls.build_merged_bars(df5, ZONE_TF // 5), ZONE_TF, as_of)
-                            if zdf is not None and len(zdf) >= 30:
-                                zone = _zone_fields(_secA_zones(zdf), cl, None).get("at_zone", "")
-                        except Exception:
-                            pass
-                        res.append((e, cl, float(s9.iloc[i]), float(s21.iloc[i]), float(s60.iloc[i]), zone, ts, tf))
-                return sym, d5, res
-            except Exception as ex:
-                log.warning(f"Spurt10 strong check failed for {sym}: {ex}")
-                return None
-        new = []
-        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
-            for got in ex.map(one, todo):
-                if not got:
-                    continue
-                sym, d5, res = got
-                for h in _strong["hits"]:                                           # follow-up of the earlier signals of this stock
-                    if h["symbol"] == sym and h.get("_ts"):
-                        _strong_follow(h, d5)
-                for e, cl, s9v, s21v, s60v, zone, ts, tf in res:
-                    cndl = _ist(ts).strftime("%H:%M")
-                    key = (sym, cndl, e["dir"], str(tf))
-                    if key in _strong["keys"]:
-                        continue
-                    _strong["keys"].add(key)
-                    up = e["dir"] == "UP"
-                    wall = walls.get(sym) or ""
-                    cau = []
-                    if (up and zone == "RESISTANCE") or ((not up) and zone == "SUPPORT"):
-                        cau.append("into " + ("resistance" if up else "support") + " zone")
-                    # the order-book wall is only RECORDED in the "wall" column (it changes every second and can be spoofed), it no longer decides STRONG / CAUTION
-                    stop = abs(cl - (e["lo"] if up else e["hi"])) / cl * 100.0
-                    hit = {"date": today, "candle": cndl, "tf": str(tf), "symbol": sym, "dir": e["dir"], "price": f"{cl:.2f}", "box_low": f"{e['lo']:g}", "box_high": f"{e['hi']:g}",
-                           "box_candles": e["n"], "vol_x": e["vol_x"], "body_pct": e["body"], "sma9": f"{s9v:.2f}", "sma21": f"{s21v:.2f}", "sma60": f"{s60v:.2f}", "zone": zone, "wall": wall,
-                           "verdict": "CAUTION" if cau else "STRONG", "caution": "; ".join(cau), "stop_pct": f"{stop:.2f}", "spurt_x": f"{syms[sym]['mult']:.1f}",
-                           "alert": now_ist.strftime("%H:%M"), "ret_10m": "", "ret_30m": "", "ret_60m": "", "best_pct": "", "worst_pct": "", "result": "", "_ts": str(ts + pd.Timedelta(minutes=tf - 5))}
-                    _strong_follow(hit, d5)
-                    _strong["hits"].append(hit)
-                    new.append(hit)
-        _strong_save(allrows, _strong["hits"], today)
-        if not new:
-            return
-        log.info(f"Spurt10 strong: {[(h['symbol'], h['dir'], h['verdict']) for h in new]}")
-        topic = os.environ.get("NTFY_TOPIC", "").strip()
-        good = [h for h in new if h["verdict"] == "STRONG"]
-        if not good or not (NTFY_ON and topic) or _strong["count"] >= STRONG_ALERT_MAX:
-            return
-        good.sort(key=lambda h: -float(h["spurt_x"]))
-        good.sort(key=lambda h: (int(h.get("tf") or 5), -float(h["spurt_x"])))
-        lines = [f"[{h.get('tf') or 5} min] {h['symbol']}  {h['dir']}  Rs {h['price']}  box {h['box_low']}-{h['box_high']}  volume {h['vol_x']}x  stop {h['stop_pct']}%  spurt {h['spurt_x']}x  candle {h['candle']}" for h in good[:12]]
-        try:
-            import requests
-            resp = requests.post(f"https://ntfy.sh/{topic}", data="\n".join(lines).encode("utf-8"), timeout=8,
-                                 headers={"Title": f"STRONG breakout {'+'.join(sorted({str(h.get('tf') or 5) for h in good}, key=int))} min ({len(good)}): box + volume + SMA 9/21/60", "Priority": "urgent", "Tags": "rocket,chart_with_upwards_trend"})
-            if resp.status_code >= 300:
-                log.warning(f"Spurt10 strong ntfy refused: {resp.status_code} {resp.text[:150]}")
-                return
-        except Exception as ex:
-            log.warning(f"Spurt10 strong ntfy failed: {ex}")
-            return
-        _strong["count"] += 1
-    except Exception as e:
-        log.warning(f"Spurt10 strong step failed: {e}")
-
-
-def _strong_html():
-    """Table of today's strong breakouts + the track record of all days from the CSV. Never raises."""
-    try:
-        if not STRONG_ON:
-            return ""
-        out = (f'<h2>Strong breakout signals &mdash; consolidation box + volume + SMA 9/21/60 &middot; spurt stocks &ge; {WICK_SPURT_MULT:g}x</h2>'
-               f'<div class="m">A 5-min or 15-min candle (each timeframe is checked on its own candles; the TF column says which) that CLOSES out of a consolidation box ({STRONG_N}+ candles inside {STRONG_ATR:g}x ATR, volume dried up inside) with volume &ge; {STRONG_VOLX:g}x average and a body &ge; {STRONG_BODY:g}%, '
-               'and closes beyond ALL THREE of SMA 9, SMA 21 and SMA 60. <b>STRONG</b> = not running into an opposite zone (phone alert sent). <b>CAUTION</b> = it runs into a zone (listed, no alert). The wall column is only a record (order books change every second), it does not decide anything. '
-               'Stop = other side of the box (stop % is the distance). Same box rule as the CONSOL BOX indicator; checked every 10 minutes on the last two closed candles of each timeframe. '
-               'Follow-up columns = % move after the signal in its direction (+ = it worked). Information only. <a href="/strong_signals.csv">CSV (all days)</a></div>')
-        rows = [h for h in _strong["hits"] if h.get("date") == _strong.get("date")]
-        if not rows:
-            return out + '<div class="m">None yet today.</div>'
-        body = ""
-        for x in reversed(rows):
-            good = x.get("verdict") == "STRONG"
-            up = x.get("dir") == "UP"
-            dc = "#0a7d33" if up else "#c62828"
-            vb = "background:#d4f0dc" if good else "background:#fff3cd"
-            res = x.get("result", "")
-            rb = "background:#d4f0dc" if res == "WORKED" else "background:#f8d9d6" if res == "FAILED" else ""
-            body += (f"<tr><td>{x['candle']}</td><td>{x.get('tf') or 5} min</td><td>{_tvl(x['symbol'])}</td><td><b style=\"color:{dc}\">{x['dir']}</b></td><td>{x['price']}</td><td>{x['box_low']} - {x['box_high']}</td>"
-                     f"<td>{x['vol_x']}x</td><td>{x['stop_pct']}%</td><td style=\"{vb}\"><b>{x['verdict']}</b> {x.get('caution', '')}</td><td>{x.get('zone') or '-'}</td><td>{x.get('wall') or '-'}</td>"
-                     f"<td>{x['spurt_x']}x</td><td>{x.get('ret_10m', '')}</td><td>{x.get('ret_30m', '')}</td><td>{x.get('ret_60m', '')}</td><td style=\"{rb}\">{res}</td></tr>")
-        out += ('<div class="w"><table class="sp"><tr><th>Candle</th><th>TF</th><th>Symbol</th><th>Direction</th><th>Price</th><th>Box</th><th>Volume</th><th>Stop</th><th>Verdict</th>'
-                '<th>At zone</th><th>Wall</th><th>Spurt</th><th>10m %</th><th>30m %</th><th>60m %</th><th>Result</th></tr>' + body + '</table></div>')
-        return out
-    except Exception:
-        return ""
-
-
-# ---------------------------------------------------------------- ADDED 16 Nov: SMA200 setups (sma200_live.py) of the SPURT stocks - link only, no new scan
-# The SMA200 scan already writes results/sma200_now.json (support / rejection of the SMA200 on 10m / 1H / 4H / 1D / 1W). Here the setups of the stocks that are in the spurt list
-# (followed spurt stocks + today's table) are shown in their own section and one phone alert is sent per new setup. Nothing is calculated here and no Dhan call is made.
-SMALINK_ON = True
-SMALINK_PATH = os.path.join(RESULTS_DIR, "sma200_now.json")
-SMALINK_ALERT_MAX = 40
-_smalink = {"date": None, "keys": set(), "count": 0}
-
-
-def _smalink_rows(now_ist, top=None):
-    """Setups of the spurt stocks from the SMA200 file. Intraday ones only from today. Never raises."""
-    try:
-        with open(SMALINK_PATH) as f:
-            rows = (json.load(f) or {}).get("rows", {})
-    except Exception:
-        return None
-    today = now_ist.strftime("%Y-%m-%d")
-    syms = dict(_wick.get("syms") or {})
-    for r in (top or []):
-        if r.get("symbol") and r["symbol"] not in syms:
-            syms[r["symbol"]] = {"since": r.get("candle", ""), "mult": r.get("multiple", 0.0)}
-    out = []
-    for k, r in rows.items():
-        try:
-            if r.get("symbol") not in syms:
-                continue
-            if r.get("tf") in ("10m", "1H", "4H") and str(r.get("bar_time", ""))[:10] != today:
-                continue
-            if r.get("tf") in ("1D", "1W"):
-                age = (now_ist.date() - datetime.strptime(str(r["bar_time"])[:10], "%Y-%m-%d").date()).days
-                if age > 3:                                   # daily / weekly: only fresh ones count for a spurt stock
-                    continue
-            x = dict(r)
-            x["_key"] = k
-            x["_mult"] = float((syms[r["symbol"]] or {}).get("mult") or 0.0)
-            x["_strong"] = float(r.get("vol_x") or 0) >= 1.5 and float(r.get("slope_x") or 0) >= 1.0
-            out.append(x)
-        except Exception:
-            continue
-    out.sort(key=lambda x: (not x["_strong"], -x["_mult"]))
-    return out
-
-
-def _smalink_update(top, now_ist):
-    """Phone alert (once per setup) for the SMA200 setups of spurt stocks. Never raises."""
-    try:
-        if not SMALINK_ON:
-            return
-        today = now_ist.strftime("%Y-%m-%d")
-        if _smalink["date"] != today:
-            _smalink.update(date=today, keys=set(), count=0)
-        rows = _smalink_rows(now_ist, top)
-        if not rows:
-            return
-        new = [x for x in rows if x["_key"] not in _smalink["keys"]]
-        if not new:
-            return
-        for x in new:
-            _smalink["keys"].add(x["_key"])
-        if len(new) == len(rows) and len(rows) > 25:           # first run after a restart: do not flood the phone with setups already seen
-            new = [x for x in new if x["_strong"]]
-        log.info(f"Spurt10 SMA200 link: {[(x['symbol'], x['tf'], x['side']) for x in new]}")
-        topic = os.environ.get("NTFY_TOPIC", "").strip()
-        if not new or not (NTFY_ON and topic) or _smalink["count"] >= SMALINK_ALERT_MAX:
-            return
-        lines = [f"{x['symbol']}  {x['side']}  {x['tf']}{'  STRONG' if x['_strong'] else ''}  close {float(x['close']):.2f}  SMA200 {float(x['sma200']):.2f}  stop {x.get('stop')}  "
-                 f"vol {float(x.get('vol_x') or 0):.1f}x  spurt {x['_mult']:.1f}x" for x in new[:12]]
-        try:
-            import requests
-            resp = requests.post(f"https://ntfy.sh/{topic}", data="\n".join(lines).encode("utf-8"), timeout=8,
-                                 headers={"Title": f"SMA200 setup on spurt stock ({len(new)})", "Priority": "urgent", "Tags": "mag,chart_with_upwards_trend"})
-            if resp.status_code >= 300:
-                log.warning(f"Spurt10 SMA200 ntfy refused: {resp.status_code} {resp.text[:150]}")
-                return
-        except Exception as ex:
-            log.warning(f"Spurt10 SMA200 ntfy failed: {ex}")
-            return
-        _smalink["count"] += 1
-    except Exception as e:
-        log.warning(f"Spurt10 SMA200 link step failed: {e}")
-
-
-def _smalink_html():
-    """Section: SMA200 setups of the spurt stocks. Never raises."""
-    try:
-        if not SMALINK_ON:
-            return ""
-        out = (f'<h2>SMA200 setups on spurt stocks &mdash; support / rejection of the SMA200</h2>'
-               '<div class="m">From the SMA200 scan (<a href="/sma200now" target="_blank" rel="noopener">/sma200now</a>), only the stocks that are in the spurt list. '
-               '<b>LONG</b> = SMA200 rising, price above it, a candle dipped to the SMA200 and closed back above. <b>SHORT</b> = SMA200 falling, price below it, a candle rallied to it and closed back below. '
-               '&#9733; = volume &ge; 1.5x average and SMA slope &ge; 1x normal. A phone alert is sent once per new setup. The rule is still being backtested: treat as a watch list. Information only.</div>')
-        rows = _smalink_rows(datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None), None)
-        if rows is None:
-            return out + '<div class="m">The SMA200 file (results/sma200_now.json) was not found. It is written by the intraday / swing scan.</div>'
-        syms_now = None
-        if not rows:
-            return out + '<div class="m">None of the spurt stocks has an SMA200 setup right now.</div>'
-        body = ""
-        for x in rows:
-            long_ = x.get("side") == "LONG"
-            cl = "#0a7d33" if long_ else "#c62828"
-            body += (f"<tr><td>{_tvl(x['symbol'])}{' &#9733;' if x['_strong'] else ''}</td><td>{x.get('tf')}</td><td><b style=\"color:{cl}\">{x.get('side')}</b></td><td>{x.get('bar_time')}</td>"
-                     f"<td>{float(x['close']):.2f}</td><td>{float(x['sma200']):.2f}</td><td>{float(x.get('dist_pct') or 0):.2f}%</td><td>{float(x.get('vol_x') or 0):.1f}x</td>"
-                     f"<td>{x.get('stop')}</td><td>{x.get('risk_pct')}%</td><td>{x['_mult']:.1f}x</td><td>{str(x.get('first_seen', ''))[11:16]}</td></tr>")
-        return out + ('<div class="w"><table class="sp"><tr><th>Symbol</th><th>TF</th><th>Side</th><th>Signal candle</th><th>Close</th><th>SMA200</th><th>Distance</th>'
-                      '<th>Volume</th><th>Stop</th><th>Risk</th><th>Spurt</th><th>Seen</th></tr>' + body + '</table></div>')
-    except Exception:
-        return ""
 
 
 # ---------------------------------------------------------------- ADDED: csv of the clean-rejection / engulfing alerts with the price follow-up
@@ -2445,7 +1484,7 @@ def _room_send(side, hs):
     try:
         import requests
         resp = requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + extra).encode("utf-8"), timeout=8,
-                             headers={"Title": f"{title} ({len(hs)})", "Priority": ("urgent" if side == "UREJ" else "default"), "Tags": ("rotating_light," + tag if side == "UREJ" else tag)})
+                             headers={"Title": f"{title} ({len(hs)})", "Priority": ("urgent" if side == "UREJ" else "default" if side == "ORBIN" else "high"), "Tags": ("rotating_light," + tag if side == "UREJ" else tag)})
         if resp.status_code < 300:
             _room["count"][side] = _room["count"].get(side, 0) + 1
         else:
@@ -2554,7 +1593,7 @@ def _room_update(top, quotes, now_ist):
                 if not z or (sym, "UREJ", cndl) in _room["keys"] or h - l <= 0:
                     continue
                 wick = (h - max(o, c)) / (h - l) * 100.0
-                if wick >= WICK_PCT and c < o and h >= z[0] + UREJ_FROM * (z[1] - z[0]) and c <= z[1]:        # CHANGED 8 Nov: red candle only
+                if wick >= WICK_PCT and h >= z[0] + UREJ_FROM * (z[1] - z[0]) and c <= z[1]:
                     _room["keys"].add((sym, "UREJ", cndl))
                     x = {"side": "UREJ", "symbol": sym, "candle": cndl, "alert": hm, "price": float(price), "p0": float(price), "broken": f"{z[0]:g}-{z[1]:g}", "next": "",
                          "room": round(wick, 1), "cpct": round((c / o - 1) * 100, 2) if o else 0.0, "mult": round(float((symsm.get(sym) or {}).get("mult", 0.0)), 1), "n0": _nifty_px()[0]}
@@ -2639,7 +1678,7 @@ def _room_html():
         rows = [x for x in _room["hits"] if x["side"] == "UREJ"]
         out += (f'<h2>Rejected at the UPPER part of the resistance zone &mdash; {CAND_TF}-min candle, upper wick &ge; {WICK_PCT:g}% ({len(rows)})</h2>'
                 f'<div class="m">A stock that reached {WICK_SPURT_MULT:g}x today whose closed {CAND_TF}-min candle pushed into the upper part of its resistance zone (the high reached at least {UREJ_FROM * 100:.0f}% of the way up the zone), '
-                f'has an upper wick of {WICK_PCT:g}% or more, is a RED candle and closed at / below the zone top. Price went deep into the zone and was still pushed back. Phone alert for each. Information only. '
+                f'has an upper wick of {WICK_PCT:g}% or more and closed at / below the zone top. Price went deep into the zone and was still pushed back. Phone alert for each. Information only. '
                 '<a href="/spurt10_upper.csv">CSV with follow-up (all days)</a></div>')
         if rows:
             body = "".join(f"<tr><td>{x['candle']}</td><td>{_tvl(x['symbol'])}</td><td>{x['price']:.2f}</td><td>{x['broken']}</td><td><b>{x['room']}%</b></td>"
@@ -2926,7 +1965,7 @@ def _news_alerts(news_list, now_ist):
             try:
                 import requests
                 resp = requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + extra).encode("utf-8"), timeout=8,
-                                     headers={"Title": f"Spurt stock WITH NEWS ({len(new)})", "Priority": "default", "Tags": "newspaper"})
+                                     headers={"Title": f"Spurt stock WITH NEWS ({len(new)})", "Priority": "high", "Tags": "newspaper"})
                 if resp.status_code >= 300:
                     log.warning(f"Spurt10 news alert refused: {resp.status_code} {resp.text[:150]}")
                     for r in new:
@@ -2996,7 +2035,7 @@ def _news_html(meta):
 
 
 def run_once():
-    _candle_reminder(datetime.now(IST), SPURT_TF, f"Stock {SPURT_TF}-min")
+    _candle_reminder(datetime.now(IST), 10, "Stock 10-min")
     t0 = time.monotonic()
     now_ist = datetime.now(IST)
     uni = _load_universe()
@@ -3054,12 +2093,6 @@ def run_once():
                         _d.pop(_k, None)
             except Exception:
                 pass
-    try:                                                            # FIRST in the cycle (11 Nov): red spurt candles page /spurt_red (+ highest-priority phone alert)
-        import spurt_red
-        spurt_red.update(rows, now_ist)
-    except Exception as _e:
-        log.warning(f"spurt_red failed: {_e}")
-    _hook_rows = [dict(_r) for _r in rows]                        # copy BEFORE the zones / candles are popped from the rows: the later hooks (flush, long wick, CHoCH) use it
     rows.sort(key=lambda r: -r["multiple"])
     top = rows[:TOP_N]
     top_ids = {id(x) for x in top}
@@ -3102,6 +2135,21 @@ def run_once():
                 pass
             if r.get("zone_src"):
                 r["zone_src"] = f"Section A {ztf}m"
+    try:
+        _send_alerts(rows, now_ist)
+    except Exception as e:
+        log.warning(f"Spurt10 alert step failed: {e}")
+    try:
+        _dsnap_meta["run"] = now_ist.strftime("%Y-%m-%d %H:%M:%S IST")
+        _dsnap_meta["spurt"] = {r["symbol"]: r["multiple"] for r in top}
+        _dsnap_meta["zone"] = {r["symbol"]: {"at": r.get("at_zone") or "", "sup": r.get("support") or "", "res": r.get("resistance") or ""} for r in top}
+        _save_depth_snapshot(_dsnap_meta["run"], _dsnap_meta["spurt"], _dsnap_meta["zone"])
+    except Exception:
+        pass
+    try:
+        _send_offers_alerts(top, now_ist)
+    except Exception as e:
+        log.warning(f"Spurt10 offers alert step failed: {e}")
     watch_view = []
     try:                                                            # ADDED: phone alert when a top-30 spurt stock is at a support / resistance zone
         try:
@@ -3110,6 +2158,7 @@ def run_once():
             log.warning(f"Spurt10 watch step failed: {e}")
             wrows = []
         _send_zone_alerts(top + wrows, now_ist)
+        _send_mtf_alerts(top + wrows, now_ist, sid_of)                   # ADDED 25 Nov: zone on 3+ time frames
         watch_view = _watch_view()
     except Exception as e:
         log.warning(f"Spurt10 zone alert step failed: {e}")
@@ -3122,70 +2171,19 @@ def run_once():
         _clean_alerts(now_ist)
     except Exception as e:
         log.warning(f"Spurt10 clean-rejection step failed: {e}")
-    # ---- order of the alerts in a cycle (11 Nov): 1 red spurt candles (above), 2 all rejections (zone, wick, clean, sweep / OB link), 3 the others (below)
+    try:
+        _engulf_alerts(now_ist)
+    except Exception as e:
+        log.warning(f"Spurt10 engulfing step failed: {e}")
+    _pat_follow(now_ist)
+    _room_update(top, quotes, now_ist)
+    _state_save()
     try:                                                            # ADDED: link Section A OB_BUY / OB_SELL signals with spurt stocks (spurt_link.py)
         import spurt_link
         spurt_link.note_spurts(top, now_ist)
         spurt_link.process(now_ist)
     except Exception as e:
         log.warning(f"Spurt link step failed: {e}")
-    # ---- 3: the other alerts
-    try:
-        _send_alerts(rows, now_ist)
-    except Exception as e:
-        log.warning(f"Spurt10 alert step failed: {e}")
-    try:
-        _dsnap_meta["run"] = now_ist.strftime("%Y-%m-%d %H:%M:%S IST")
-        _dsnap_meta["spurt"] = {r["symbol"]: r["multiple"] for r in top}
-        _dsnap_meta["zone"] = {r["symbol"]: {"at": r.get("at_zone") or "", "sup": r.get("support") or "", "res": r.get("resistance") or ""} for r in top}
-        _save_depth_snapshot(_dsnap_meta["run"], _dsnap_meta["spurt"], _dsnap_meta["zone"])
-    except Exception:
-        pass
-    _wall_scan(top, now_ist, sid_of)                                # ADDED 16 Nov: 20-level depth -> stocks at a wall (never raises)
-    _btst_update(top, now_ist, sid_of)                              # ADDED 16 Nov: BTST candidates (never raises)
-    try:
-        _send_offers_alerts(top, now_ist)
-    except Exception as e:
-        log.warning(f"Spurt10 offers alert step failed: {e}")
-    try:                                                            # ADDED 8 Nov: RSI Flush on the stocks that spurted today (page /spurt_flush)
-        import spurt_flush
-        spurt_flush.update(_hook_rows, now_ist)
-    except Exception as _e:
-        log.warning(f"spurt_flush failed: {_e}")
-    try:                                                            # ADDED 8 Nov: long-wick spurt candles (BUY lower wick / SELL upper wick), section on /spurt10
-        import spurt_wick
-        spurt_wick.update(_hook_rows, now_ist)
-    except Exception as _e:
-        log.warning(f"spurt_wick failed: {_e}")
-    try:                                                            # ADDED 9 Nov: CHoCH UP / DOWN (PA Toolkit) on 20x+ spurt stocks, 5-min candles
-        import spurt_choch
-        spurt_choch.update(_hook_rows, now_ist)
-    except Exception as _e:
-        log.warning(f"spurt_choch failed: {_e}")
-    try:                                                            # ADDED 16 Nov: pullback (retrace) after each CHoCH on a spurt stock, section on /spurt10 + phone alert on the trigger
-        import spurt_retrace
-        spurt_retrace.update(_hook_rows, now_ist)
-    except Exception as _e:
-        log.warning(f"spurt_retrace failed: {_e}")
-    try:                                                            # ADDED 13 Nov: spurt -> pullback -> strong candle BUY setups, page /spurt_buy
-        import spurt_buy
-        spurt_buy.update(_hook_rows, now_ist)
-    except Exception as _e:
-        log.warning(f"spurt_buy failed: {_e}")
-    try:                                                            # ADDED 14 Nov: all six ALL IN ONE PRO signals on every spurt stock, page spurt10_all_in_one_pro_signals + phone alert
-        import signals_scan
-        signals_scan.update(_hook_rows, now_ist)
-    except Exception as _e:
-        log.warning(f"signals_scan failed: {_e}")
-    try:
-        _engulf_alerts(now_ist)
-    except Exception as e:
-        log.warning(f"Spurt10 engulfing step failed: {e}")
-    _strong_update(top, now_ist, sid_of)
-    _smalink_update(top, now_ist)
-    _pat_follow(now_ist)
-    _room_update(top, quotes, now_ist)
-    _state_save()
     try:                                                            # ADDED: spurt -> red candle SELL signals (own page, own ntfy topic)
         import spurt_sell_live
         _news_purge_tracker(_news.get("syms") if (NEWS_FILTER_ON and NEWS_LEAVE_OUT) else None)
@@ -3596,30 +2594,6 @@ rows.forEach(function(r){b.appendChild(r);});});});});
 </script>"""
 
 
-def _chochset_html():
-    try:
-        import spurt_choch
-        return spurt_choch.section_html()
-    except Exception:
-        return ""
-
-
-def _retraceset_html():
-    try:
-        import spurt_retrace
-        return spurt_retrace.section_html()
-    except Exception:
-        return ""
-
-
-def _wickset_html():
-    try:
-        import spurt_wick
-        return spurt_wick.section_html()
-    except Exception:
-        return ""
-
-
 def _link_html():
     try:
         import spurt_link
@@ -3639,7 +2613,7 @@ def _watch_html(meta):
     until = meta.get("watch_until", "15:00")
     head = (f'<h3 style="margin:22px 0 4px">Watch list &mdash; {len(wl)} spurt stock(s) tracked for support / resistance until {until} IST</h3>'
             f'<div class="m">A stock joins when it reaches {meta.get("watch_mult", 20):g}x or more in the top-30 and stays all day, even after it leaves the table. '
-            f'You get a phone alert the first time it is at a zone. Red/green row = at a zone now. Updated every {SPURT_TF} min.</div>')
+            f'You get a phone alert the first time it is at a zone. Red/green row = at a zone now. Updated every 10 min.</div>')
     if not wl:
         return head + '<div class="m">Nothing on the watch list yet.</div>'
     rows = ""
@@ -3713,26 +2687,21 @@ def _html(top, meta):
         for i, r in enumerate(top, 1)
     ) or '<tr><td colspan="16">No stocks qualified in this cycle.</td></tr>'
     return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="60"><title>Volume Spurt {SPURT_TF}-min</title>
+<meta http-equiv="refresh" content="60"><title>Volume Spurt 10-min</title>
 <style>body{{font-family:Arial,sans-serif;margin:12px;background:#fafafa}}table{{border-collapse:collapse;width:100%;background:#fff}}
 th,td{{border:1px solid #ddd;padding:6px 8px;text-align:right;font-size:14px}}th{{background:#222;color:#fff}}td:nth-child(2){{text-align:left}}
 .m{{color:#555;font-size:13px;margin:6px 0 12px}}.w{{overflow-x:auto}}</style></head><body>
 {_RULES_BANNER}
-<h2>Volume Spurt &mdash; latest {SPURT_TF}-min candle vs {meta['sma_len']}-candle volume average (top {len(top)})</h2>
+<h2>Volume Spurt &mdash; latest 10-min candle vs {meta['sma_len']}-candle volume average (top {len(top)})</h2>
 <div class="m">Run: {meta['run']} (took {meta['took_s']}s) &middot; {meta['universe']} NSE stocks (ETFs left out: {meta.get('etf_excluded', 0)}; thin stocks left out: {meta.get('thin_removed', 0)}), {meta['price_ok']} priced &ge; {meta['min_price']:.0f},
-{meta['shortlisted']} shortlisted, {meta['scored']} scored, {meta['failed']} errors &middot; refreshes every {SPURT_TF} min &middot; {LEGEND} &middot; phone alert at {meta.get('alert_mult', 3.0):g}x or more &middot; zones = ALL IN ONE PRO order-block zones on the {ZONE_TF}-min chart (same as the indicator on a {ZONE_TF}-min chart); purple "{ZONE_TF}m+{CONF_TF}m zone" = the same zone also exists on the {CONF_TF}-min chart (stronger); volume spurt = 10-min candles &middot;
-<a href="/spurt10.csv">CSV</a> (this cycle) &middot; <a href="/spurt10_history">full-day history page</a> &middot; <a href="/spurt10_history.csv">history CSV</a> &middot; <a href="/spurt_scans">each scan: CSV + TradingView watchlist</a> &middot; <a href="/spurt_sell">Spurt SELL signals</a> &middot; <a href="/spurt_daily">Daily volume spurt</a> &middot; <a href="/scanner">Scanner</a></div>
+{meta['shortlisted']} shortlisted, {meta['scored']} scored, {meta['failed']} errors &middot; refreshes every 10 min &middot; {LEGEND} &middot; phone alert at {meta.get('alert_mult', 3.0):g}x or more &middot; zones = ALL IN ONE PRO order-block zones on the {ZONE_TF}-min chart (same as the indicator on a {ZONE_TF}-min chart); purple "{ZONE_TF}m+{CONF_TF}m zone" = the same zone also exists on the {CONF_TF}-min chart (stronger); volume spurt = 10-min candles &middot;
+<a href="/spurt10.csv">CSV</a> (this cycle) &middot; <a href="/spurt10_history">full-day history page</a> &middot; <a href="/spurt10_history.csv">history CSV</a> &middot; <a href="/spurt_sell">Spurt SELL signals</a> &middot; <a href="/spurt_daily">Daily volume spurt</a> &middot; <a href="/scanner">Scanner</a></div>
 <div class="w"><table class="sp"><tr><th>#</th><th>Symbol</th><th>Price</th><th>Day %</th><th>Candle</th><th>Candle %</th><th>Candle type</th>
 <th>Candle volume</th><th>{meta['sma_len']}-candle avg vol</th><th>Multiple</th><th><a href="/depth" target="_blank" rel="noopener" title="open the Bids / Offers page" style="color:#fff;text-decoration:underline">Bids %</a></th><th><a href="/depth" target="_blank" rel="noopener" title="open the Bids / Offers page" style="color:#fff;text-decoration:underline">Offers %</a></th><th>Day volume</th><th>Support zone ({ZONE_TF}m)</th><th>Resistance zone ({ZONE_TF}m)</th><th>Zone view</th></tr>{body}</table></div>
 {_link_html()}
-{_chochset_html()}
-{_retraceset_html()}
-{_wickset_html()}
 {_wick_html()}
 {_clean_html()}
 {_engulf_html()}
-{_strong_html()}
-{_smalink_html()}
 {_room_html()}
 {_watch_html(meta)}
 {_news_html(meta)}
@@ -3781,60 +2750,6 @@ def stock_depth_html(sym):
         resp = ls._dhan_post("marketfeed/quote", {"NSE_EQ": [int(sid)]}, f"depth {sym}")
         q = ((resp.json().get("data") or {}).get("NSE_EQ") or {}).get(str(sid)) or {}
         d = q.get("depth") or {}
-        _note20 = ""
-        try:                                                            # ADDED 16 Nov: 20-level depth (one short Dhan connection); the 5-level view below is the fallback
-            d20, _note20 = _depth20_snapshot([(sym, sid)], wait=4.0)
-            x = d20.get(sym) or {}
-            bl, al = x.get("bids") or [], x.get("asks") or []
-            if bl and al:
-                px20 = q.get("last_price")
-                try:
-                    px20 = float(px20)
-                except (TypeError, ValueError):
-                    px20 = (bl[0][0] + al[0][0]) / 2.0
-                try:
-                    nc20 = float(q.get("net_change"))
-                    ch20 = nc20 / (px20 - nc20) * 100.0
-                    chs20 = f' <span class="{"g" if ch20 >= 0 else "r"}">{ch20:+.2f}%</span>'
-                except Exception:
-                    chs20 = ""
-                bq20, sq20 = float(sum(v[1] for v in bl)), float(sum(v[1] for v in al))
-                bp20 = bq20 / (bq20 + sq20) * 100.0
-                wl = _wall_eval({"bids": bl, "asks": al}, px20)
-                wb_, wa_ = _wall_side(bl, px20), _wall_side(al, px20)
-                mq20 = float(max([v[1] for v in bl + al] + [1]))
-
-                def rows20(lv, col, to, wall, bid):
-                    h = ""
-                    for p_, q_, o_ in lv:
-                        w_ = min(100.0, q_ / mq20 * 100.0)
-                        iswall = bool(wall and abs(wall["price"] - p_) < 1e-9)
-                        st = f' style="background:linear-gradient(to {to},{col} {w_:.0f}%,transparent {w_:.0f}%)' + (';outline:2px solid ' + ("#0a7d33" if bid else "#c62828") + ';font-weight:700"' if iswall else '"')
-                        qc = f"<td{st}>{q_:,}</td>"
-                        pc = f"<td class='{'g' if bid else 'r'}'>{p_:.2f}</td>"
-                        oc = f"<td>{o_:,}</td>"
-                        h += ("<tr>" + oc + qc + pc + "</tr>") if bid else ("<tr>" + pc + qc + oc + "</tr>")
-                    return h
-                if wl:
-                    isb = wl["side"] == "BUY"
-                    wtxt = (f'<div style="margin:8px 0;padding:8px 10px;border-radius:6px;background:{"#d4f0dc" if isb else "#f8d9d6"}"><b style="color:{"#0a7d33" if isb else "#c62828"}">'
-                            f'{"BUY SIDE wall (support)" if isb else "SELL SIDE wall (resistance)"}</b> at {wl["price"]:.2f} &middot; {wl["dist"]:.2f}% from the price &middot; {wl["qty"]:,} shares '
-                            f'({wl["orders"]:,} orders) &middot; {wl["share"]:g}% of that side, {wl["mult"]:g}x the average level</div>')
-                else:
-                    wtxt = f'<div class="m">No wall near the price (a wall = one level with at least {WALL_SHARE:g}% of its side 20-level quantity, {WALL_MULT:g}x the average level, within {WALL_DIST_PCT:g}% of the price).</div>'
-                return (head.replace('content="10"', 'content="15"') + f'<h2>{_tvl(sym)} &mdash; Bids / Offers (20 levels)</h2>'
-                        f'<div class="m">Price {px20:.2f}{chs20} &middot; Dhan 20-level depth &middot; refreshes every 15 s &middot; <a href="/depth">Bids / Offers list</a> &middot; <a href="/spurt10">Volume spurt</a></div>'
-                        + wtxt +
-                        f'<div class="h"><div><b>Buy Orders</b><table><tr><th>Orders</th><th>Quantity</th><th>Bid</th></tr>{rows20(bl, "#dff3e4", "left", wb_, True)}'
-                        f'<tr><td colspan="3" style="text-align:center"><b>{int(bq20):,}</b> Total</td></tr></table></div>'
-                        f'<div><b>Sell Orders</b><table><tr><th>Ask</th><th>Quantity</th><th>Orders</th></tr>{rows20(al, "#fbe1de", "right", wa_, False)}'
-                        f'<tr><td colspan="3" style="text-align:center">Total <b>{int(sq20):,}</b></td></tr></table></div></div>'
-                        f'<div style="display:flex;justify-content:space-between;margin-top:14px"><b class="g">Bids: {bp20:.2f}%</b><b class="r">Offers: {100.0 - bp20:.2f}%</b></div>'
-                        f'<div class="bar"><div style="width:{bp20:.2f}%;background:#2e9e4f"></div><div style="width:{100.0 - bp20:.2f}%;background:#d9534f"></div></div>'
-                        '</body></html>')
-        except Exception as e:
-            _note20 = f"20-level view failed: {e}"
-            log.warning(f"Spurt10 /depth/{sym} 20-level failed: {e}")
         buy, sell = (d.get("buy") or [])[:5], (d.get("sell") or [])[:5]
         if not buy and not sell:
             return head + f"<h3>{_tvl(sym)}</h3><p>Dhan sent no bid / ask depth for this stock right now (market closed or no quote).</p><p><a href='/depth'>Back to the Bids / Offers list</a></p></body></html>"
@@ -3869,7 +2784,7 @@ def stock_depth_html(sym):
             brow += (f"<tr><td>{_inr(b.get('orders'))}</td>{cell_bar(b.get('quantity'), '#dff3e4')}<td class='g'>{float(b['price']):.2f}</td></tr>" if b else "<tr><td colspan='3'>&nbsp;</td></tr>")
             srow += (f"<tr><td class='r'>{float(a['price']):.2f}</td>{cell_bar(a.get('quantity'), '#fbe1de', 'right')}<td>{_inr(a.get('orders'))}</td></tr>" if a else "<tr><td colspan='3'>&nbsp;</td></tr>")
         return (head + f'<h2>{_tvl(sym)} &mdash; Bids / Offers</h2>'
-                f'<div class="m">Price {float(px):.2f}{chg_s} &middot; read live from Dhan (5 best bids / offers)' + ((' - 20 levels not available: ' + _h.escape(_note20)) if _note20 else '') + ' &middot; refreshes every 10 s &middot; <a href="/depth">Bids / Offers list</a> &middot; <a href="/spurt10">Volume spurt</a></div>'
+                f'<div class="m">Price {float(px):.2f}{chg_s} &middot; read live from Dhan (5 best bids / offers) &middot; refreshes every 10 s &middot; <a href="/depth">Bids / Offers list</a> &middot; <a href="/spurt10">Volume spurt</a></div>'
                 f'<div class="h"><div><b>Buy Orders</b><table><tr><th>Orders</th><th>Quantity</th><th>Bid</th></tr>{brow}'
                 f'<tr><td colspan="3" style="text-align:center"><b>{_inr(bq)}</b> Total</td></tr></table></div>'
                 f'<div><b>Sell Orders</b><table><tr><th>Ask</th><th>Quantity</th><th>Orders</th></tr>{srow}'
@@ -3900,7 +2815,7 @@ def depth_html():
                 'th,td{border:1px solid #ddd;padding:6px 8px;text-align:right;font-size:14px}th{background:#222;color:#fff}td:nth-child(2){text-align:left}'
                 '.m{color:#555;font-size:13px;margin:6px 0 12px}.w{overflow-x:auto}</style></head><body>')
         if not run or not spurt:
-            return head + _walls_section_html() + _btst_section_html() + "<h2>Volume-spurt stocks &mdash; Bids / Offers</h2><p>No scan has run yet. It fills at the first 10-min cycle after 09:25 IST on a trading day.</p></body></html>"
+            return head + "<h2>Volume-spurt stocks &mdash; Bids / Offers</h2><p>No scan has run yet. It fills at the first 10-min cycle after 09:25 IST on a trading day.</p></body></html>"
         rows = sorted(((sym, mult) for sym, mult in spurt.items()), key=lambda x: -x[1])
         total_spurt = len(rows)
         if DEPTH_ONLY_AT_ZONE:                                          # ADDED: only stocks at a zone with one side above DEPTH_PCT
@@ -3935,11 +2850,11 @@ def depth_html():
             body += (f"<tr><td>{i}</td><td>{_tvl(sym)}</td><td>{d['px']:.2f}</td><td>{chg_s}</td><td><b>{mult:.2f}x</b></td>"
                      f"<td{bg_b}><b>{dl}{100.0 - off:.1f}%</a></b></td><td{bg_o}><b>{dl}{off:.1f}%</a></b></td>"
                      f"<td>{'-' if d['spread'] is None else format(d['spread'], '.2f') + '%'}</td>{zc}</tr>")
-        return (head + _walls_section_html() + _btst_section_html() + '<h2>Volume-spurt stocks &mdash; Bids / Offers</h2>'
+        return (head + '<h2>Volume-spurt stocks &mdash; Bids / Offers</h2>'
                 f'<div class="m">Run: {run} &middot; ' + (f'{len(rows)} of the {total_spurt} volume-spurt stocks: only those AT a support / resistance zone with Bids % or Offers % above {DEPTH_PCT:g}%' if DEPTH_ONLY_AT_ZONE else f'the {len(rows)} stocks of the 10-min volume-spurt table') + f', biggest spurt first &middot; '
                 f'Bids % / Offers % = total buy / sell quantity in the Dhan depth window (green / red cell = above {DEPTH_PCT:g}%) &middot; click a value for that stock\'s 5-level depth &middot; '
                 'refreshes every 10 min &middot; <a href="/spurt10">Volume spurt</a> &middot; <a href="/spurt_sell">Spurt SELL signals</a></div>'
-                '<div class="w"><table class="sp"><tr><th>#</th><th>Symbol</th><th>Price</th><th>Day %</th><th>Spurt (' + str(SPURT_TF) + '-min)</th><th>Bids %</th><th>Offers %</th><th>Bid-ask spread</th><th>Zone</th></tr>'
+                '<div class="w"><table class="sp"><tr><th>#</th><th>Symbol</th><th>Price</th><th>Day %</th><th>Spurt (10-min)</th><th>Bids %</th><th>Offers %</th><th>Bid-ask spread</th><th>Zone</th></tr>'
                 + body + '</table></div>'
                 + (f'<p class="m">No spurt stock is at a support / resistance zone with Bids % or Offers % above {DEPTH_PCT:g}% right now. It is checked every 10 minutes.</p>' if (DEPTH_ONLY_AT_ZONE and not rows) else '')
                 + _SORT_JS + "</body></html>")
@@ -4036,9 +2951,9 @@ def section_html():
 # ---------------------------------------------------------------- loop
 def _seconds_to_next_run(now):
     nxt = now.replace(second=20, microsecond=0)
-    nxt += timedelta(minutes=(SPURT_TF - now.minute % SPURT_TF) % SPURT_TF)
+    nxt += timedelta(minutes=(10 - now.minute % 10) % 10)
     if nxt <= now:
-        nxt += timedelta(minutes=SPURT_TF)
+        nxt += timedelta(minutes=10)
     return max((nxt - now).total_seconds(), 1)
 
 
@@ -4055,8 +2970,8 @@ def _in_session(now):
 # EARLY_COOLDOWN_MIN minutes). The same leave-outs apply as everywhere else: thin / near-circuit stocks and stocks with news. The candle colour is not final yet - the alert shows the price move so far.
 EARLY_ON = True
 EARLY_MULT = 20.0
-EARLY_MIN_AGE = 2.0           # minutes: the window must be at least this long
-EARLY_MAX_AGE = SPURT_TF + 0.5          # minutes: the window is never longer than one 10-min candle
+EARLY_MIN_AGE = 3.0           # minutes: the window must be at least this long
+EARLY_MAX_AGE = 10.5          # minutes: the window is never longer than one 10-min candle
 EARLY_FETCH_MAX = 25          # stocks per tick whose average volume must still be read from candles
 EARLY_PRETEST = 3.0           # a stock whose average is not known yet is looked up only when its window volume is at least this many times today's pace (cheap first filter)
 EARLY_COOLDOWN_MIN = 20
@@ -4129,7 +3044,7 @@ def _early_fetch_base(sym, sid):
     try:
         as_of = pd.Timestamp(datetime.now(timezone.utc).replace(tzinfo=None))
         df5 = ls.fetch_intraday_history(sid, "NSE_EQ", 5, HISTORY_DAYS)
-        df = _spurt_bars(df5, as_of)
+        df = ls.drop_forming_bars(ls.build_merged_bars(df5, 2), 10, as_of)
         if df is None or len(df) < SMA_LEN + 1:
             return 0.0
         return float(df["volume"].to_numpy(dtype=float)[-SMA_LEN:].mean())
@@ -4147,7 +3062,7 @@ def _early_send(hits):
     try:
         import requests
         resp = requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + extra).encode("utf-8"), timeout=8,
-                             headers={"Title": f"EARLY volume spurt - candle still forming ({len(hits)})", "Priority": "default", "Tags": "zap"})
+                             headers={"Title": f"EARLY volume spurt - candle still forming ({len(hits)})", "Priority": "high", "Tags": "zap"})
         if resp.status_code < 300:
             _early["count"] += 1
         else:
@@ -4171,7 +3086,7 @@ def _early_once(now_ist):
             return
         t0, old = min(snaps, key=lambda x: x[0])                       # the oldest read inside the window: the longest window
         age = (now_ts - t0) / 60.0
-        slot0 = max(((datetime.fromtimestamp(t0, IST).hour * 60 + datetime.fromtimestamp(t0, IST).minute) - (9 * 60 + 15)) / float(SPURT_TF), 3.0)
+        slot0 = max(((datetime.fromtimestamp(t0, IST).hour * 60 + datetime.fromtimestamp(t0, IST).minute) - (9 * 60 + 15)) / 10.0, 3.0)
         cand, need = [], []
         for sym, (px, vol) in quotes.items():
             o = old.get(sym)
@@ -4221,13 +3136,6 @@ def _early_once(now_ist):
             log.info(f"Spurt10 EARLY spurt: {[h['symbol'] for h in new]}")
             _early_write(_early["date"])
             _early_send(new)
-        try:                                                           # ADDED 20 Nov: EARLY SWING ALERT - same swing rules on the 30m / 60m candle that is still forming, for the spurt stocks only
-            import swing_page
-            sid_map = dict(uni)
-            top = sorted(cand, key=lambda t: -(t[1] / t[2]))[:swing_page.EARLY_SWING_MAX_STOCKS]
-            swing_page.early_swing([(sy, sid_map[sy]) for sy, _w, _b in top if sy in sid_map and sy not in nsyms and not _thin_now(sy)], now_ist)
-        except Exception as ex:
-            log.warning(f"Spurt10 early swing check failed: {ex}")
     except Exception as e:
         log.warning(f"Spurt10 early check failed: {e}")
 
@@ -4237,7 +3145,7 @@ def early_html():
     try:
         hits = list(reversed(_early["hits"]))
         out = (f'<h2>Early volume spurt &mdash; candle still forming &middot; {EARLY_MULT:g}x or more ({len(hits)})</h2>'
-               f'<div class="m">Checked every 2 minutes. Volume of the last {EARLY_MIN_AGE:g}-{EARLY_MAX_AGE - 0.5:g} minutes (today\'s volume now minus ~{SPURT_TF} minutes ago) &ge; {EARLY_MULT:g}x the stock\'s average 10-min candle volume (50 closed candles). '
+               f'<div class="m">Checked every 2 minutes. Volume of the last {EARLY_MIN_AGE:g}-{EARLY_MAX_AGE - 0.5:g} minutes (today\'s volume now minus ~10 minutes ago) &ge; {EARLY_MULT:g}x the stock\'s average 10-min candle volume (50 closed candles). '
                'Volume cannot fall back, so it stays a spurt when the candle closes; the candle colour is not final yet, so look at the price move. '
                f'A stock is listed again only after {EARLY_COOLDOWN_MIN} minutes. Thin / near-circuit stocks and stocks with news are left out. Phone alert for each check. Information only. '
                '<a href="/spurt10_early.csv">CSV (all days)</a></div>')
@@ -4246,7 +3154,7 @@ def early_html():
         body = "".join(f"<tr><td>{h['time']}</td><td>{_tvl(h['symbol'])}</td><td>{h['price']:.2f}</td><td><b>{h['mult']}x</b></td><td>{h['window']:g}</td>"
                        f"<td style=\"color:{'#0a7d33' if h['move'] > 0 else '#c62828' if h['move'] < 0 else '#555'}\">{h['move']:+.2f}%</td><td>{h['vol']:,}</td><td>{h['base']:,}</td></tr>" for h in hits)
         return out + ('<div class="w"><table class="sp"><tr><th>Alert time</th><th>Symbol</th><th>Price</th><th>Early spurt</th><th>Window (min)</th><th>Price move in window</th>'
-                      '<th>Volume in window</th><th>Avg ' + str(SPURT_TF) + '-min volume</th></tr>' + body + '</table></div>')
+                      '<th>Volume in window</th><th>Avg 10-min volume</th></tr>' + body + '</table></div>')
     except Exception:
         return '<div class="m">The early spurt page could not be built.</div>'
 

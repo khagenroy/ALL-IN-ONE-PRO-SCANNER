@@ -506,6 +506,8 @@ RS_CROSS_WITHIN = 2           # the cross may be on the signal candle or the can
 
 def _nifty_by_end(tf):
     """{candle end (IST) -> NIFTY close of the 15-minute candle that ends there}, built once per scan."""
+    if tf == 10:                                                         # 24 Nov: the 10m follow list (early_follow.py) keeps its own NIFTY 10-minute map here
+        return _NIF.get("map10") or {}
     m = _NIF.get("map")
     if m is None or _NIF.get("map_n") != len(_NIF["t"]):
         m = {t + timedelta(minutes=15): c for t, c in zip(_NIF["t"], _NIF["c"])}
@@ -908,6 +910,13 @@ def _swing_trade(r):
     try:
         if not SWING_TRADE_ON or r.get("section") not in SWING_TRADE_SECTIONS or r.get("fwd") or not r.get("trig") or None in (r.get("entry"), r.get("sl")):
             return
+        try:                                                                      # 24 Nov: the early follow list may already have bought this candle
+            import early_follow
+            if early_follow.already_sent(r["symbol"], r["tf"], r.get("cs")):
+                r["fwd"] = "already sent by the early follow list"
+                return
+        except Exception:
+            pass
         if r.get("cpos") is not None and r["cpos"] > CLOSE_ZONE_PCT:
             r["fwd"] = "not sent: rejection - the signal candle closed %.0f%% below its high (limit %.0f%%)" % (r["cpos"], CLOSE_ZONE_PCT)
             return
@@ -1229,6 +1238,11 @@ def early_swing(stocks, now_ist=None):
     try:
         if not EARLY_SWING_ON or not stocks:
             return []
+        try:                                                                      # 24 Nov: every early-spurt stock is followed as a 10m intraday item (early_follow.py)
+            import early_follow
+            early_follow.add_spurt(list(stocks))
+        except Exception as e:
+            log.warning("early follow 10m list: %s", e)
         import live_scanner as ls
         now_ist = now_ist or _now()
         today = now_ist.strftime("%Y-%m-%d")
@@ -1282,6 +1296,11 @@ def early_swing(stocks, now_ist=None):
                 log.warning("early swing: %s failed: %s", sym, e)
         if hits:
             _early_sw["n"] += 1
+            try:                                                                  # 24 Nov: every BUY stock goes on the early follow list (early_follow.py)
+                import early_follow
+                early_follow.add(hits, dict(stocks))
+            except Exception as e:
+                log.warning("early follow list: %s", e)
             _early_swing_send(hits)
             log.info("early swing alert: %s", [(h["symbol"], h["tf"]) for h in hits])
         return hits

@@ -196,7 +196,7 @@ class _RateLimiter:
     #   0 = the Spurt10 alerts (EARLY volume spurt + Volume spurt >= Nx)   1 = the swing signals scan (swing_page / daily_scan)   2 = everything else.
     # The priority is read from the call stack (which module is asking), so no other file needs a change. PRIORITY_ON = False -> first come, first served (the old way).
     PRIORITY_ON = True
-    _PRIO_FILES = (("spurt10_live", 0), ("plan_page", 0), ("swing_page", 1), ("daily_scan", 1))
+    _PRIO_FILES = (("spurt10_live", 0), ("plan_page", 0), ("early_follow", 0), ("swing_page", 1), ("daily_scan", 1))
 
     @classmethod
     def _priority(cls):
