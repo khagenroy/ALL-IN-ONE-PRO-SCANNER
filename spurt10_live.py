@@ -47,6 +47,33 @@ import numpy as np
 import pandas as pd
 
 import live_scanner as ls
+
+# ADDED 27 Nov: ONLY THREE phone alerts stay on: (1) EARLY volume spurt, (2) Volume spurt >= ALERT_MULT x (closed candle), (3) 5-min volume spurts in a row.
+# Every other phone alert of this scanner (zone, rejection, engulfing, room, ORB, gap, news, offers, SELL, reminder ...) is blocked here, in one place.
+# The pages and tables keep working. Set ONLY3_ALERTS = False to bring all the other alerts back.
+ONLY3_ALERTS = True
+_ONLY3_OK = ("EARLY volume spurt", "Volume spurt >=", "EARLY: ", "VOLUME SPURTS IN A ROW", "EARLY FOLLOW - buy order sent", "STRONG BUY", "STRONG SELL")   # the last one is the order confirmation of the early follow, not a scanner alert
+if ONLY3_ALERTS:
+    try:
+        import requests as _rq_only3
+        _orig_post_only3 = _rq_only3.post
+
+        def _post_only3(url, *a, **kw):
+            try:
+                if isinstance(url, str) and "ntfy.sh/" in url:
+                    title = str((kw.get("headers") or {}).get("Title", ""))
+                    if not any(t in title for t in _ONLY3_OK):
+                        class _Off:
+                            status_code = 200
+                            text = "alert switched off (ONLY3_ALERTS)"
+                        return _Off()
+            except Exception:
+                pass
+            return _orig_post_only3(url, *a, **kw)
+        _rq_only3.post = _post_only3
+    except Exception:
+        pass
+
 from scrip_master import get_all_nse_equity_symbols, get_security_id_and_segment
 
 log = logging.getLogger("spurt10")
@@ -811,6 +838,174 @@ def _send_mtf_alerts(rows, now_ist, sid_of):
         log.info(f"Spurt10 multi-timeframe zone alert sent for {len(hits)} stock(s)")
     except Exception as e:
         log.warning(f"Spurt10 multi-timeframe zone step failed: {e}")
+
+
+
+# ---------------------------------------------------------------- 3 five-minute volume spurts in a row (ADDED 27 Nov 2026, Khagen)
+RUN5_ON = True
+RUN5_MULT = 3.0               # each 5-min candle's volume must be at least this many times the average of the previous SMA_LEN 5-min candles
+RUN5_MIN = 3                  # candles in a row (closed, same day)
+RUN5_ALERT_MAX = 40           # phone alerts per day
+RUN5_UNTIL_MIN = 15 * 60 + 15
+_run5 = {"date": None, "keys": set(), "count": 0}
+RUN5_STATE = os.path.join(RESULTS_DIR, "spurt10_run5_state.json")      # on the persistent disk: a restart never repeats an alert already sent today
+
+
+def _run5_save():
+    try:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+        with open(RUN5_STATE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"date": _run5["date"], "count": _run5["count"], "keys": sorted(_run5["keys"])}, f)
+        os.replace(RUN5_STATE + ".tmp", RUN5_STATE)
+    except Exception as e:
+        log.warning(f"Spurt10 run5 state save failed: {e}")
+
+
+def _run5_load():
+    try:
+        with open(RUN5_STATE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        _run5.update(date=d.get("date"), count=int(d.get("count", 0)), keys=set(d.get("keys") or []))
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log.warning(f"Spurt10 run5 state load failed: {e}")
+
+
+_run5_load()
+
+
+def _run5_calc(d5, asof):
+    """Pure logic. d5 = 5-min candles (oldest first). Returns None, or a dict for the CLOSED candles of the latest day: how many candles in a row (ending at the last closed one)
+    have volume >= RUN5_MULT x the average of the SMA_LEN candles before each."""
+    try:
+        df = ls.drop_forming_bars(d5, 5, asof) if asof is not None else d5
+        if df is None or len(df) < SMA_LEN + RUN5_MIN:
+            return None
+        vol = df["volume"].to_numpy(dtype=float)
+        days = [_ist(t).date() for t in df.index]
+        n = len(df)
+        best = None
+        for st in range(n - 1, max(n - 1 - 12, SMA_LEN - 1), -1):         # candidate first candle of the run; its base = the SMA_LEN candles BEFORE it (not polluted by the spurt itself)
+            if days[st] != days[-1]:
+                break
+            base = vol[st - SMA_LEN:st].mean()
+            if base < MIN_SMA_VOL or (vol[st:] < RUN5_MULT * base).any():
+                continue
+            best = (st, base)                                              # keep the longest run that still ends at the last closed candle
+        if best is None:
+            return None
+        st, base = best
+        mults = [round(float(x / base), 1) for x in vol[st:]]
+        if not mults:
+            return None
+        forming = False
+        if asof is None:                                                   # early use: the last candle may still be forming (its volume so far already counts - volume cannot fall back)
+            forming = bool((df.index[-1] + pd.Timedelta(minutes=5)) > pd.Timestamp(datetime.now(timezone.utc).replace(tzinfo=None)))
+        return {"n": len(mults), "forming": forming, "mults": mults, "last": _ist(df.index[-1]).strftime("%H:%M"),
+                "first": _ist(df.index[-len(mults)]).strftime("%H:%M"), "o": float(df["open"].iloc[-len(mults)]), "c": float(df["close"].iloc[-1])}
+    except Exception:
+        return None
+
+
+def _send_run5_alerts(rows, now_ist):
+    """One phone notification per cycle for stocks with RUN5_MIN or more 5-min candles in a row at RUN5_MULT x volume. Once per stock per day. Never raises."""
+    try:
+        topic = os.environ.get("NTFY_TOPIC", "").strip()
+        if not (RUN5_ON and topic):
+            return
+        today = now_ist.strftime("%Y-%m-%d")
+        if _run5["date"] != today:
+            _run5.update(date=today, keys=set(), count=0)
+        if _run5["count"] >= RUN5_ALERT_MAX or now_ist.hour * 60 + now_ist.minute > RUN5_UNTIL_MIN:
+            return
+        hits = [r for r in rows if (r.get("run5") or {}).get("n", 0) >= RUN5_MIN and r["symbol"] not in _run5["keys"]]
+        if not hits:
+            return
+        hits.sort(key=lambda r: (-r["run5"]["n"], -min(r["run5"]["mults"])))
+        lines = []
+        for r in hits[:12]:
+            k = r["run5"]
+            chg = (k["c"] / k["o"] - 1) * 100 if k["o"] else 0.0
+            lines.append(f"{r['symbol']}  Rs {r['price']:.2f}  {k['n']} x 5-min candles in a row ({k['first']}-{k['last']}{', last one still forming' if k.get('forming') else ''})  volume {' / '.join(f'{m:g}x' for m in k['mults'])}  move {chg:+.2f}%")
+        extra = f"\n+{len(hits) - 12} more" if len(hits) > 12 else ""
+        import requests
+        resp = requests.post(f"https://ntfy.sh/{topic}", data=("\n".join(lines) + extra).encode("utf-8"), timeout=8,
+                             headers={"Title": f"{'EARLY: ' if any((h['run5'] or {}).get('forming') for h in hits) else ''}{RUN5_MIN}+ 5-MIN VOLUME SPURTS IN A ROW ({len(hits)})", "Priority": "urgent", "Tags": "rotating_light"})
+        if resp.status_code >= 300:
+            log.warning(f"Spurt10 run5 ntfy refused: {resp.status_code} {resp.text[:150]}")
+            return
+        for r in hits:
+            _run5["keys"].add(r["symbol"])
+        _run5["count"] += 1
+        _run5_save()
+        log.info(f"Spurt10 run-of-5-min-spurts alert sent for {len(hits)} stock(s)")
+    except Exception as e:
+        log.warning(f"Spurt10 run5 step failed: {e}")
+
+
+
+RUN5_PRETEST = 2.0            # early check: the stock's last ~5 minutes of volume must be at least this many times its normal 5-min volume before its candles are read (cheap first filter)
+RUN5_FETCH_MAX = 25           # stocks per 2-minute tick whose 5-min candles are read
+RUN5_FROM = 9 * 60 + 14
+
+
+def _run5_early(quotes, now_ist, uni):
+    """Called from the 2-minute early check (09:14 onwards): finds stocks whose last closed 5-min candles are already at RUN5_MULT x and whose running 5-min candle has ALSO reached it
+    (volume only grows), so the alert comes while the 3rd candle is still forming instead of 5 minutes later. Never raises."""
+    try:
+        if not RUN5_ON:
+            return
+        mins = now_ist.hour * 60 + now_ist.minute
+        today = now_ist.strftime("%Y-%m-%d")
+        if _run5["date"] != today:
+            _run5.update(date=today, keys=set(), count=0)
+        if mins < RUN5_FROM or mins > RUN5_UNTIL_MIN or _run5["count"] >= RUN5_ALERT_MAX:
+            return
+        now_ts = now_ist.timestamp()
+        snaps = [x for x in _early["snaps"] if 2.5 * 60 <= now_ts - x[0] <= 6.5 * 60]
+        if not snaps:
+            return
+        t0, old = min(snaps, key=lambda x: x[0])
+        age = (now_ts - t0) / 60.0
+        d0 = datetime.fromtimestamp(t0, IST)
+        slot0 = max(((d0.hour * 60 + d0.minute) - (9 * 60 + 15)) / 5.0, 3.0)
+        cand = []
+        for sym, (px, vol) in quotes.items():
+            o = old.get(sym)
+            if not o or px < MIN_PRICE or sym in _run5["keys"]:
+                continue
+            w = vol - o[1]
+            if w <= 0:
+                continue
+            b10 = _early["base"].get(sym)
+            est = (b10 / 2.0) if b10 else max(o[1] / slot0, 500.0)
+            if est > 0 and (w * 5.0 / age) / est >= RUN5_PRETEST:
+                cand.append((sym, (w * 5.0 / age) / est))
+        if not cand:
+            return
+        cand.sort(key=lambda t: -t[1])
+        todo = [c[0] for c in cand[:RUN5_FETCH_MAX]]
+        sid_of = dict(uni)
+        def _one(sy):
+            try:
+                return _run5_calc(ls.fetch_intraday_history(sid_of[sy], "NSE_EQ", 5, HISTORY_DAYS), None)
+            except Exception:
+                return None
+        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+            res = list(ex.map(_one, todo))
+        nsyms = {}
+        if NEWS_FILTER_ON and NEWS_LEAVE_OUT:
+            try:
+                nsyms = _news_get(now_ist) or {}
+            except Exception:
+                nsyms = {}
+        rows = [{"symbol": sy, "price": float(quotes[sy][0]), "run5": k} for sy, k in zip(todo, res)
+                if k and k["n"] >= RUN5_MIN and sy not in nsyms and not _thin_now(sy)]
+        if rows:
+            _send_run5_alerts(rows, now_ist)
+    except Exception as e:
+        log.warning(f"Spurt10 early run5 check failed: {e}")
 
 
 # ---------------------------------------------------------------- run + output
@@ -2112,6 +2307,10 @@ def run_once():
         zs = r.pop("_zones", None)
         ztf = r.pop("_zone_tf", 10)
         d5, asof = r.pop("_df5", None), r.pop("_as_of", None)
+        if RUN5_ON:
+            _k5 = _run5_calc(d5, asof)                                     # ADDED 27 Nov: 3 five-minute candles in a row at 3x volume
+            if _k5:
+                r["run5"] = _k5
         if id(r) in top_ids:
             r.update(_zone_fields(zs, r["price"], r.get("candle_chg_pct")))
             r.update(_conf_fields(zs, _conf_zones(d5, asof), r["price"]))     # ADDED: 15m + 30m confluence
@@ -2139,6 +2338,7 @@ def run_once():
         _send_alerts(rows, now_ist)
     except Exception as e:
         log.warning(f"Spurt10 alert step failed: {e}")
+    _send_run5_alerts(rows, now_ist)
     try:
         _dsnap_meta["run"] = now_ist.strftime("%Y-%m-%d %H:%M:%S IST")
         _dsnap_meta["spurt"] = {r["symbol"]: r["multiple"] for r in top}
@@ -3080,6 +3280,7 @@ def _early_once(now_ist):
         uni = _load_universe()
         quotes = _fetch_quotes(uni)
         _early_snap(quotes, now_ist)
+        _run5_early(quotes, now_ist, uni)                              # ADDED 27 Nov: 3 five-minute spurt candles in a row, alert while the 3rd is still forming
         now_ts = now_ist.timestamp()
         snaps = [x for x in _early["snaps"] if EARLY_MIN_AGE * 60 <= now_ts - x[0] <= EARLY_MAX_AGE * 60]
         if not snaps:
@@ -3140,6 +3341,181 @@ def _early_once(now_ist):
         log.warning(f"Spurt10 early check failed: {e}")
 
 
+# ---------------------------------------------------------------- CONSOL BOX breakouts, Python copy of CONSOLIDATION_BOX.pine (ADDED 27 Nov 2026)
+# daily_scan.strong_buy and daily_sell.box_breakdown_sell call spurt10_live._box_breakouts, but it was missing, so the daily scan lost STRONG BUY (and PULLBACK BUY, same try block) and BOX BREAKDOWN SELL.
+BOX_N, BOX_ATR_K, BOX_MAXLEN, BOX_VOL_N, BOX_VOL_MULT, BOX_BODY_PCT = 12, 3.0, 80, 50, 1.5, 50.0
+
+
+def _box_breakouts(d):
+    """Confirmed box breakouts of a candle frame (columns open, high, low, close, volume). Same rules as the Pine indicator: the last 12 candles inside a range of at most 3 x ATR(14)
+    with volume below its 50-candle average = a box; the first candle that CLOSES beyond it ends the box; confirmed when volume >= 1.5 x average and the body >= 50% of the range.
+    Returns [{"i", "dir": "UP"/"DOWN", "lo", "hi" (box), "vol_x", "n" (candles in the box)}]. The SMA 9/21/60 rule is left to the caller. Never raises."""
+    try:
+        o, h, l, c, v = (d[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close", "volume"))
+        n = len(c)
+        if n < BOX_VOL_N + 2:
+            return []
+        pc = np.concatenate(([c[0]], c[:-1]))
+        tr = np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc)))
+        tr[0] = h[0] - l[0]
+        atr = np.full(n, np.nan)
+        atr[13] = tr[:14].mean()
+        for i in range(14, n):
+            atr[i] = (atr[i - 1] * 13 + tr[i]) / 14.0
+        sv = pd.Series(v)
+        vavg = sv.rolling(BOX_VOL_N).mean().to_numpy()
+        vbox = sv.rolling(BOX_N).mean().to_numpy()
+        hin = pd.Series(h).rolling(BOX_N).max().to_numpy()
+        lon = pd.Series(l).rolling(BOX_N).min().to_numpy()
+        out, active, bhi, blo, bst, last_end = [], False, 0.0, 0.0, 0, -1000
+        for i in range(n):
+            if not active:
+                if i >= BOX_N and i - last_end >= BOX_N and not np.isnan(atr[i]) and not np.isnan(vavg[i]) and (hin[i] - lon[i]) <= atr[i] * BOX_ATR_K and vbox[i] < vavg[i]:
+                    active, bhi, blo, bst = True, float(hin[i]), float(lon[i]), i - BOX_N + 1
+                continue
+            up, dn = c[i] > bhi, c[i] < blo
+            if up or dn:
+                rng = h[i] - l[i]
+                body = abs(c[i] - o[i]) / rng * 100.0 if rng > 0 else 0.0
+                if not np.isnan(vavg[i]) and v[i] >= vavg[i] * BOX_VOL_MULT and body >= BOX_BODY_PCT:
+                    out.append({"i": i, "dir": "UP" if up else "DOWN", "lo": blo, "hi": bhi, "vol_x": round(float(v[i] / vavg[i]), 1), "n": i - bst})
+                active, last_end = False, i
+            elif i - bst > BOX_MAXLEN:
+                active, last_end = False, i
+        return out
+    except Exception as e:
+        log.warning(f"Spurt10 box breakouts failed: {e}")
+        return []
+
+
+# ---------------------------------------------------------------- EARLY STRONG BUY / SELL for the spurt stocks (ADDED 27 Nov 2026, Khagen)
+# Stocks of today's EARLY volume spurt list are looked at every 2 minutes on 5-minute candles (the forming candle included): when price crosses the CONSOL BOX edge with the box volume / body rule met
+# and sits beyond SMA 9, 21 and 60 = "EARLY STRONG BUY / SELL" phone alert (the candle is not closed yet). One alert per stock per box. If the candle has already closed it is sent as "STRONG BUY / SELL".
+BOXE_ON = True
+BOXE_LOOK_MIN = 45             # a stock stays on the watch this many minutes after its early volume spurt alert
+BOXE_MAX_STOCKS = 20
+BOXE_ALERT_MAX = 40            # phone alerts per day
+BOXE_STATE = os.path.join(RESULTS_DIR, "spurt10_boxearly_state.json")
+_boxe = {"date": None, "keys": set(), "count": 0}
+
+
+def _boxe_save():
+    try:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+        with open(BOXE_STATE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"date": _boxe["date"], "count": _boxe["count"], "keys": sorted(_boxe["keys"])}, f)
+        os.replace(BOXE_STATE + ".tmp", BOXE_STATE)
+    except Exception as e:
+        log.warning(f"Spurt10 box-early state save failed: {e}")
+
+
+def _boxe_load():
+    try:
+        with open(BOXE_STATE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        _boxe.update(date=d.get("date"), count=int(d.get("count", 0)), keys=set(d.get("keys") or []))
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log.warning(f"Spurt10 box-early state load failed: {e}")
+
+
+_boxe_load()
+
+
+def _box_signal(df):
+    """Strong box breakout on the LAST candle of df (forming or closed): returns {"dir", "lo", "hi", "vol_x", "n", "px"} or None. SMA 9 / 21 / 60 rule as in the indicator. Pure logic."""
+    try:
+        if df is None or len(df) < 80:
+            return None
+        n = len(df)
+        b = next((x for x in _box_breakouts(df) if x["i"] == n - 1), None)
+        if b is None:
+            return None
+        c = df["close"].to_numpy(dtype=float)
+        sm = [pd.Series(c).rolling(k).mean().to_numpy()[-1] for k in (9, 21, 60)]
+        if any(np.isnan(x) for x in sm):
+            return None
+        up = b["dir"] == "UP"
+        if not all((c[-1] > x) if up else (c[-1] < x) for x in sm):
+            return None
+        return dict(b, px=float(c[-1]))
+    except Exception:
+        return None
+
+
+def _box_early_once(now_ist):
+    """One look at the stocks of the early volume spurt list. Never raises."""
+    try:
+        mins = now_ist.hour * 60 + now_ist.minute
+        if not BOXE_ON or now_ist.weekday() >= 5 or not (EARLY_FROM <= mins <= EARLY_TO):
+            return
+        today = now_ist.strftime("%Y-%m-%d")
+        if _boxe["date"] != today:
+            _boxe.update(date=today, keys=set(), count=0)
+        if _boxe["count"] >= BOXE_ALERT_MAX:
+            return
+        syms = []
+        for h in reversed(_early.get("hits") or []):
+            hh, mm = h["time"].split(":")
+            if mins - (int(hh) * 60 + int(mm)) <= BOXE_LOOK_MIN and h["symbol"] not in syms:
+                syms.append(h["symbol"])
+        syms = [s_ for s_ in syms if not _thin_now(s_)][:BOXE_MAX_STOCKS]
+        if not syms:
+            return
+        sid_of = dict(_load_universe())
+        syms = [s_ for s_ in syms if sid_of.get(s_)]
+        if not syms:
+            return
+        as_of = pd.Timestamp(datetime.now(timezone.utc).replace(tzinfo=None))
+
+        def one(sym):
+            try:
+                df = ls.fetch_intraday_history(sid_of[sym], "NSE_EQ", 5, HISTORY_DAYS)
+                if df is None or len(df) < 80:
+                    return sym, None, False
+                closed = len(ls.drop_forming_bars(df, 5, as_of))
+                return sym, _box_signal(df), len(df) > closed
+            except Exception:
+                return sym, None, False
+        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+            res = list(ex.map(one, syms))
+        new = []
+        for sym, sg, forming in res:
+            if not sg:
+                continue
+            key = f"{sym}|{sg['dir']}|{sg['lo']:.2f}|{sg['hi']:.2f}"
+            if key in _boxe["keys"]:
+                continue
+            _boxe["keys"].add(key)
+            new.append((sym, sg, forming))
+        if not new:
+            return
+        _boxe_save()
+        topic = os.environ.get("NTFY_TOPIC", "").strip()
+        if not (NTFY_ON and topic):
+            return
+        import requests
+        for side in ("UP", "DOWN"):
+            grp = [x for x in new if x[1]["dir"] == side]
+            if not grp:
+                continue
+            word = "BUY" if side == "UP" else "SELL"
+            early = any(f for _s, _g, f in grp)
+            lines = [f"{s_}  Rs {g['px']:.2f}  box {g['lo']:.2f} - {g['hi']:.2f} ({g['n']} candles)  volume {g['vol_x']}x  SL {(g['lo'] if side == 'UP' else g['hi']):.2f}" + ("" if f else "  (candle closed)") for s_, g, f in grp[:12]]
+            title = (f"EARLY STRONG {word} - box crossed, candle not closed ({len(grp)})" if early else f"STRONG {word} - box breakout closed ({len(grp)})")
+            resp = requests.post(f"https://ntfy.sh/{topic}", data="\n".join(lines).encode("utf-8"), timeout=8,
+                                 headers={"Title": title, "Priority": "high", "Tags": "chart_with_upwards_trend" if side == "UP" else "chart_with_downwards_trend"})
+            if resp.status_code < 300:
+                _boxe["count"] += 1
+                log.info(f"Spurt10 {title}: {[x[0] for x in grp]}")
+            else:
+                log.warning(f"Spurt10 box-early ntfy refused: {resp.status_code}")
+        _boxe_save()
+    except Exception as e:
+        log.warning(f"Spurt10 box-early check failed: {e}")
+
+
 def early_html():
     """Body of the Early spurt page (shown inside the Spurt10 tabs)."""
     try:
@@ -3183,6 +3559,7 @@ def loop():
             time.sleep(max((t_wake - now).total_seconds(), 1))
             if kind == "early":
                 _early_once(datetime.now(IST))
+                _box_early_once(datetime.now(IST))
             elif _in_session(datetime.now(IST)):
                 run_once()
         except Exception as e:
