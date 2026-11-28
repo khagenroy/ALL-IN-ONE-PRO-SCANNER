@@ -1,3 +1,4 @@
+# VERSION: spurt10_live v2.1 (28 Nov 2026) = previous file + ALERT REGISTER (every phone alert logged to results/alert_register.csv, page /alerts, download /alert_register.csv). Nothing else changed.
 """
 VOLUME SPURT 10-MIN SCANNER  (page: /spurt10   csv: /spurt10.csv)
 
@@ -71,6 +72,117 @@ if ONLY3_ALERTS:
                 pass
             return _orig_post_only3(url, *a, **kw)
         _rq_only3.post = _post_only3
+    except Exception:
+        pass
+
+# ADDED 28 Nov (v2.1 alert register): EVERY phone alert that really goes out is also written to results/alert_register.csv (all days, on the persistent disk),
+# one row per alert: date, time (IST), alert type, title, details (the whole alert text). Page: /alerts (any day: /alerts?date=YYYY-MM-DD), download: /alert_register.csv.
+# It records alerts only from the day it is installed. It never changes or blocks an alert and never raises. Set ALERT_REGISTER = False to switch it off.
+ALERT_REGISTER = True
+if ALERT_REGISTER:
+    try:
+        import csv as _csv_reg
+        import sys as _sys_reg
+        import html as _html_reg
+        import requests as _rq_reg
+        _prev_post_reg = _rq_reg.post
+        _reg_lock = threading.Lock()
+        _REG_COLS = ["date", "time", "type", "title", "details"]
+
+        def _reg_path():
+            d = globals().get("RESULTS_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
+            os.makedirs(d, exist_ok=True)
+            return os.path.join(d, "alert_register.csv")
+
+        def _reg_type(title):
+            t = title.lower()
+            for key, name in (("early volume spurt", "EARLY SPURT"), ("volume spurt >=", "SPURT >= x"), ("volume spurts in a row", "SPURTS IN A ROW"),
+                              ("early follow", "EARLY FOLLOW ORDER"), ("strong buy", "EARLY STRONG BUY"), ("strong sell", "EARLY STRONG SELL"), ("early: ", "SPURTS IN A ROW (early)")):
+                if key in t:
+                    return name
+            return "OTHER"
+
+        def _reg_write(title, body):
+            try:
+                now = datetime.now(ZoneInfo("Asia/Kolkata"))
+                if isinstance(body, (bytes, bytearray)):
+                    body = bytes(body).decode("utf-8", "replace")
+                details = " | ".join(x.strip() for x in str(body or "").splitlines() if x.strip())[:1500]
+                p = _reg_path()
+                with _reg_lock:
+                    new = not os.path.exists(p)
+                    with open(p, "a", newline="", encoding="utf-8") as f:
+                        w = _csv_reg.writer(f)
+                        if new:
+                            w.writerow(_REG_COLS)
+                        w.writerow([now.strftime("%Y-%m-%d"), now.strftime("%H:%M:%S"), _reg_type(title), title, details])
+            except Exception:
+                pass
+
+        def _post_reg(url, *a, **kw):
+            resp = _prev_post_reg(url, *a, **kw)
+            try:
+                if isinstance(url, str) and "ntfy.sh/" in url and "alert switched off" not in str(getattr(resp, "text", "")):
+                    _reg_write(str((kw.get("headers") or {}).get("Title", "")), kw.get("data", a[0] if a else ""))
+            except Exception:
+                pass
+            return resp
+        _rq_reg.post = _post_reg
+
+        def _reg_rows():
+            p = _reg_path()
+            if not os.path.exists(p):
+                return []
+            with open(p, newline="", encoding="utf-8") as f:
+                return list(_csv_reg.DictReader(f))
+
+        def _alerts_page():
+            from flask import request
+            rows = _reg_rows()
+            days = sorted({r.get("date", "") for r in rows}, reverse=True)
+            today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+            day = (request.args.get("date") or (days[0] if days and today not in days else today)).strip()
+            sel = [r for r in rows if r.get("date") == day][::-1]
+            esc = _html_reg.escape
+            links = " &middot; ".join(f'<a href="/alerts?date={esc(d)}">{esc(d)}</a>' for d in days[:30]) or "no alert yet"
+            body = "".join(f"<tr><td>{esc(r['time'])}</td><td><b>{esc(r['type'])}</b></td><td>{esc(r['title'])}</td><td>{esc(r['details'])}</td></tr>" for r in sel)
+            return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Alert register</title>'
+                    '<style>body{font-family:Arial;margin:12px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}th{background:#1a237e;color:#fff}</style></head><body>'
+                    f'<h2>Alert register - {esc(day)} ({len(sel)} alerts)</h2><div>Days: {links}</div>'
+                    f'<div style="margin:8px 0"><a href="/alert_register.csv">Download CSV (all days)</a> &middot; only alerts sent after this register was installed are listed &middot; newest first</div>'
+                    f'<table><tr><th>Time (IST)</th><th>Type</th><th>Alert</th><th>Details</th></tr>{body or "<tr><td colspan=4>No alert on this day.</td></tr>"}</table></body></html>')
+
+        def _alerts_csv():
+            from flask import send_file
+            p = _reg_path()
+            if not os.path.exists(p):
+                return "No alert has been sent yet.", 404
+            nm = "alert_register_" + datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d-%m-%Y") + ".csv"
+            return send_file(p, mimetype="text/csv", as_attachment=True, download_name=nm)
+
+        def _reg_attach(fl):
+            for rule, fn, nm in (("/alerts", _alerts_page, "alert_register_page"), ("/alert_register.csv", _alerts_csv, "alert_register_csv")):
+                if nm in fl.view_functions:
+                    continue
+                try:
+                    fl.add_url_rule(rule, nm, fn, methods=["GET"])
+                except Exception:
+                    from werkzeug.routing import Rule
+                    fl.view_functions[nm] = fn
+                    fl.url_map.add(Rule(rule, endpoint=nm, methods=["GET"]))
+
+        def _reg_attach_thread():
+            for _ in range(60):
+                try:
+                    for mod in ("app", "__main__"):
+                        fl = getattr(_sys_reg.modules.get(mod), "app", None)
+                        if fl is not None and hasattr(fl, "url_map"):
+                            _reg_attach(fl)
+                            return
+                except Exception:
+                    pass
+                time.sleep(5)
+        threading.Thread(target=_reg_attach_thread, daemon=True, name="alert-register-routes").start()
     except Exception:
         pass
 
