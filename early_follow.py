@@ -1,4 +1,5 @@
 """
+VERSION: v2 (29 Nov 2026) = the 24 Nov early swing follow list + the EARLY COMBO BUY alert section (page /combo_early, CSV /combo_early.csv; alert only, no order)
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
 WHY   The swing scan sees a 30m / 60m signal only AFTER the candle closes, then needs 1-3 minutes to scan ~800 stocks, and it sees the break of the signal candle's high only at the NEXT
@@ -544,6 +545,7 @@ def _loop():
         try:
             if _become_leader():
                 tick()
+                combo_tick()
         except Exception as e:
             log.warning("early follow loop: %s", e)
         time.sleep(POLL)
@@ -607,6 +609,314 @@ def page_html(day=None):
                                    if body else "<p>No stock on the list for this day.</p>")
 
 
+# ================================================================================================================ EARLY COMBO BUY  (ADDED 29 Nov 2026, named by Khagen)   page: /combo_early   CSV: /combo_early.csv
+# The TradingView indicator SPURT COMBO v12 as an EARLY alert, ALERT ONLY (no order is sent).
+#   COMBINED BUY = a CONSOL BOX STRONG BUY first, then within COMBO_SEQ_N 5-minute candles (counted across days, same candle allowed) a VS+SMA or a SPURT TREND (v12.11 rules) signal.
+#   EARLY = the spurt candle is judged while it is STILL FORMING (volume so far already >= 10x the average of the 50 candles before it, price so far green, SMA / angle rules on the price now).
+#   Which stocks are looked at: only the stocks of today's EARLY volume spurt list (spurt10_live), so the number of Dhan downloads stays small (<= COMBO_MAX_FETCH per look).
+#   When the 5-minute candle has closed the rules are checked again on the closed candle: CONFIRMED (the signal held) or FADED (it did not). Both are kept on the page / CSV so the early alert can be judged.
+#   One combined BUY per STRONG BUY, like the indicator. Entry = price at the alert, SL = lowest low from the Strong Buy candle to now, T1 / T2 / T3 = 1R / 2R / 3R.
+COMBO_ON = True
+COMBO_SEQ_N = 24                       # the STRONG BUY may be this many candles before the spurt candle
+COMBO_SAME_CANDLE = True               # a spurt on the same candle as the STRONG BUY counts
+COMBO_FROM, COMBO_TO = (9, 16), (15, 25)
+COMBO_DAYS = 6                         # calendar days of 5-minute candles (yesterday's STRONG BUY must be inside)
+COMBO_MAX_FETCH = 15                   # stock downloads per look
+COMBO_MAX_ALERTS = 40                  # phone alerts per day
+COMBO_HIT_AGE_MIN = 45                 # a stock stays a candidate for this long after it was on the early spurt list
+CPATH = os.path.join(sw.RESULTS_DIR, "combo_early.json")
+_cdone = {}                            # (symbol, 5-min slot) -> looked at already
+_ctried = {}                           # item id -> last confirm attempt time
+
+
+def _cread():
+    try:
+        with open(CPATH) as f:
+            a = json.load(f)
+        return a if isinstance(a, dict) else {}
+    except Exception:
+        return {}
+
+
+@contextlib.contextmanager
+def _clocked():
+    with _tlock, _flock():
+        a = _cread()
+        yield a
+        try:
+            for k in sorted(a)[:-KEEP_DAYS]:
+                a.pop(k, None)
+            os.makedirs(sw.RESULTS_DIR, exist_ok=True)
+            with open(CPATH + ".tmp", "w") as f:
+                json.dump(a, f)
+            os.replace(CPATH + ".tmp", CPATH)
+        except Exception as e:
+            log.warning("combo early: could not save: %s", e)
+
+
+def combo_eval(df, seq_n=COMBO_SEQ_N, same_candle=COMBO_SAME_CANDLE):
+    """df: 5-minute candles (open, high, low, close, volume), oldest first; the LAST row is the candle being judged (forming or closed).
+    Same rules as SPURT_COMBO_v12.pine. Returns None (not enough candles) or a dict about the last candle: combo (bool), a, b, strong_ago, strong_time, vx, entry, sl, risk_pct, atr."""
+    n = len(df)
+    if n < 80:
+        return None
+    o = df["open"].to_numpy(float)
+    h = df["high"].to_numpy(float)
+    l = df["low"].to_numpy(float)
+    c = df["close"].to_numpy(float)
+    v = df["volume"].to_numpy(float)
+    cs, vs = pd.Series(c), pd.Series(v)
+    m9, m21, m60 = cs.rolling(9).mean().to_numpy(), cs.rolling(21).mean().to_numpy(), cs.rolling(60).mean().to_numpy()
+    pc = np.r_[c[0], c[:-1]]
+    tr = np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc)))
+    atr = pd.Series(tr).ewm(alpha=1.0 / 14, adjust=False).mean().to_numpy()
+    avg50p = vs.rolling(50).mean().shift(1).to_numpy()                       # average of the 50 candles BEFORE the candle (the candle itself is not in it)
+    cavg = vs.rolling(50).mean().to_numpy()
+    cvolbox = vs.rolling(12).mean().to_numpy()
+    hin, lon = pd.Series(h).rolling(12).max().to_numpy(), pd.Series(l).rolling(12).min().to_numpy()
+    hisma = np.fmax(np.fmax(m9, m21), m60)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        vx = np.where(avg50p > 0, v / avg50p, 0.0)
+        ang = np.degrees(np.arctan((m9 - np.r_[np.nan, m9[:-1]]) / np.r_[np.nan, atr[:-1]]))
+    above = c > hisma
+    # ---- signal 3: CONSOL BOX STRONG BUY (state machine, same as the indicator)
+    strong = np.zeros(n, dtype=bool)
+    in_box, bhi, blo, bstart, last_end = False, np.nan, np.nan, 0, -1000
+    for i in range(n):
+        if np.isnan(hin[i]) or np.isnan(atr[i]) or np.isnan(cavg[i]) or np.isnan(cvolbox[i]):
+            continue
+        if not in_box:
+            if (hin[i] - lon[i]) <= atr[i] * 3.0 and cvolbox[i] < cavg[i] and i >= 12 and i - last_end >= 12:
+                bhi, blo, bstart, in_box = hin[i], lon[i], i - 12 + 1, True
+        else:
+            up, dn = c[i] > bhi, c[i] < blo
+            if up or dn:
+                rng = h[i] - l[i]
+                body = abs(c[i] - o[i]) / rng * 100.0 if rng > 0 else 0.0
+                solid = v[i] >= cavg[i] * 1.5 and body >= 50.0
+                if up:
+                    strong[i] = bool(solid and above[i])
+                in_box, last_end = False, i
+            elif i - bstart > 80:
+                in_box, last_end = False, i
+    # ---- signal 1: VOLUME SPURT + SMA BUY (armed = first candle of the move only; must cross UP at least 2 of the 3 SMAs itself; coming from below within 5 candles)
+    asig = np.zeros(n, dtype=bool)
+    armed = True
+    gap = c - hisma
+    for i in range(60, n):
+        if np.isnan(m60[i]):
+            continue
+        nx = int(c[i - 1] <= m9[i - 1]) + int(c[i - 1] <= m21[i - 1]) + int(c[i - 1] <= m60[i - 1])
+        w = gap[i - 5:i]
+        frm = bool(len(w) == 5 and not np.isnan(w).any() and w.min() <= 0)
+        asig[i] = bool(vx[i] >= 10.0 and c[i] > o[i] and above[i] and nx >= 2 and frm and armed)
+        if asig[i]:
+            armed = False
+        elif c[i] <= hisma[i]:
+            armed = True
+    # ---- signal 2: SPURT TREND BUY (v12.11 rules: 10x, green, candle <= 10%, price above all 3 SMAs, SMA 9 > 21 > 60, fast SMA angle >= 40 deg)
+    big = (h - l) / np.where(l > 0, l, np.nan) * 100.0 > 10.0
+    bsig = (vx >= 10.0) & (c > o) & (~big) & above & (m9 > m21) & (m21 > m60) & (np.nan_to_num(ang, nan=0.0) >= 40.0)
+    # ---- combination: STRONG BUY first, then a spurt signal within seq_n candles; one combined BUY per STRONG BUY
+    last_strong, used, res = -10 ** 9, -1, None
+    for i in range(n):
+        if strong[i]:
+            last_strong = i
+        ago = i - last_strong
+        if (asig[i] or bsig[i]) and ago <= seq_n and last_strong != used and (ago > 0 or same_candle):
+            lw = float(l[last_strong:i + 1].min())
+            rk = c[i] - lw
+            if rk > 0:
+                used = last_strong
+                if i == n - 1:
+                    res = {"combo": True, "strong_ago": int(ago), "strong_time": df.index[last_strong], "entry": float(c[i]), "sl": lw,
+                           "risk_pct": rk / c[i] * 100.0}
+    i = n - 1
+    out = res or {"combo": False, "strong_ago": None, "strong_time": None, "entry": float(c[i]), "sl": None, "risk_pct": None}
+    out.update(a=bool(asig[i]), b=bool(bsig[i]), vx=float(vx[i]), atr=float(atr[i]), strong_now=bool(strong[i]))
+    return out
+
+
+def _cfetch(sid):
+    import live_scanner as ls
+    d = ls.fetch_intraday_history(sid, "NSE_EQ", 5, COMBO_DAYS)
+    if d is None or len(d) == 0:
+        return None
+    d = d.copy()
+    d.index = pd.DatetimeIndex(d.index) + pd.Timedelta(minutes=330)           # candle START time in IST (naive)
+    return d
+
+
+def _slot_start(now):
+    m = now.hour * 60 + now.minute
+    k = (m - (9 * 60 + 15)) // 5
+    st = 9 * 60 + 15 + k * 5
+    return datetime(now.year, now.month, now.day, st // 60, st % 60)
+
+
+def _csend(it):
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic:
+        return
+
+    def _go():
+        try:
+            import requests
+            r = it["entry"] - it["sl"]
+            body = ("%s  Rs %.2f   %s x volume so far\nSTRONG BUY %s (%d candles ago), then %s\nEntry ~%.2f | SL %.2f (%.1f%%) | T1 %.2f | T2 %.2f | T3 %.2f\n"
+                    "The 5-minute candle is STILL FORMING - the page shows CONFIRMED / FADED after it closes.") % (
+                it["symbol"], it["entry"], it["vx"], it["strong_time"], it["strong_ago"], it["spurt"], it["entry"], it["sl"], it["risk_pct"],
+                it["entry"] + r, it["entry"] + 2 * r, it["entry"] + 3 * r)
+            requests.post("https://ntfy.sh/" + topic, data=body.encode("utf-8"), timeout=8,
+                          headers={"Title": "EARLY COMBO BUY - %s" % it["symbol"], "Priority": "high", "Tags": "zap,chart_with_upwards_trend"})
+        except Exception:
+            pass
+    threading.Thread(target=_go, daemon=True, name="combo-ntfy").start()
+
+
+def combo_candidates(now):
+    """[(symbol, security id)] of today's early volume spurt stocks seen in the last COMBO_HIT_AGE_MIN minutes. Never raises."""
+    try:
+        import spurt10_live as sp
+        uni = dict(sp._load_universe())
+        today = now.strftime("%Y-%m-%d")
+        if sp._early.get("date") != today:
+            return []
+        nowm = now.hour * 60 + now.minute
+        seen, out = set(), []
+        for h in reversed(list(sp._early.get("hits", []))):
+            hh, mm = [int(x) for x in str(h["time"]).split(":")[:2]]
+            if nowm - (hh * 60 + mm) > COMBO_HIT_AGE_MIN or h["symbol"] in seen or h["symbol"] not in uni:
+                continue
+            seen.add(h["symbol"])
+            out.append((h["symbol"], str(uni[h["symbol"]])))
+        return out
+    except Exception as e:
+        log.warning("combo early: candidates failed: %s", e)
+        return []
+
+
+def combo_tick(now=None, fetch=None, candidates=None, send_fn=None):
+    """One look: (1) judge the FORMING 5-minute candle of every candidate -> EARLY alert; (2) re-judge the closed candle of every EARLY item -> CONFIRMED / FADED. Returns the number of changes. Never raises."""
+    try:
+        now = now or _now()
+        if not (COMBO_ON and ON) or now.weekday() >= 5:
+            return 0
+        fetch = fetch or _cfetch
+        send_fn = send_fn or _csend
+        mins = now.hour * 60 + now.minute
+        day = now.strftime("%Y-%m-%d")
+        slot = _slot_start(now)
+        nowv = now.replace(tzinfo=None)
+        changed = 0
+        # ---- (2) the candles that have closed
+        for it in [x for x in _cread().get(day, []) if x["status"] == "EARLY"]:
+            st = datetime.strptime(it["slot"], "%Y-%m-%d %H:%M")
+            if (nowv - (st + timedelta(minutes=5))).total_seconds() < GRACE:
+                continue
+            t0 = _ctried.get(it["id"])
+            if t0 is not None and (now - t0).total_seconds() < 25:
+                continue
+            _ctried[it["id"]] = now
+            d = fetch(it["sid"])
+            if d is None or st not in d.index:
+                if (nowv - (st + timedelta(minutes=5))).total_seconds() > GIVE_UP_MIN * 60:
+                    with _clocked() as a:
+                        for x in a.get(day, []):
+                            if x["id"] == it["id"] and x["status"] == "EARLY":
+                                x.update(status="NO DATA", note="the closed candle is not in Dhan's data", updated=now.strftime("%H:%M:%S"))
+                                changed += 1
+                continue
+            r = combo_eval(d.loc[:st], COMBO_SEQ_N, COMBO_SAME_CANDLE)
+            row = d.loc[st]
+            with _clocked() as a:
+                for x in a.get(day, []):
+                    if x["id"] == it["id"] and x["status"] == "EARLY":
+                        ok = bool(r and r["combo"])
+                        x.update(status="CONFIRMED" if ok else "FADED", close=round(float(row["close"]), 2), final_vx=round(float(r["vx"]), 1) if r else None,
+                                 note=("the signal held at the candle close" if ok else "the closed candle no longer met the combined rules (volume / colour / SMA rules)"),
+                                 updated=now.strftime("%H:%M:%S"))
+                        changed += 1
+        # ---- (1) the forming candle
+        if not (COMBO_FROM[0] * 60 + COMBO_FROM[1] <= mins <= COMBO_TO[0] * 60 + COMBO_TO[1]):
+            return changed
+        cands = candidates if candidates is not None else combo_candidates(now)
+        for k in [k for k in _cdone if k[1] != slot]:
+            _cdone.pop(k, None)
+        done_n = 0
+        for sym, sid in cands:
+            if done_n >= COMBO_MAX_FETCH:
+                break
+            if (sym, slot) in _cdone:
+                continue
+            _cdone[(sym, slot)] = True
+            done_n += 1
+            d = fetch(sid)
+            if d is None or len(d) == 0 or d.index[-1] != slot:
+                continue                                                      # no forming candle in the data -> nothing to judge early
+            r = combo_eval(d)
+            if not r or not r["combo"]:
+                continue
+            iid = "%s|%s" % (sym, r["strong_time"].strftime("%Y-%m-%d %H:%M"))
+            with _clocked() as a:
+                items = a.setdefault(day, [])
+                if any(x["id"] == iid for x in items) or len(items) >= COMBO_MAX_ALERTS:
+                    continue
+                risk = r["entry"] - r["sl"]
+                it = {"id": iid, "symbol": sym, "sid": sid, "slot": slot.strftime("%Y-%m-%d %H:%M"), "time": now.strftime("%H:%M:%S"), "status": "EARLY",
+                      "spurt": " + ".join(([] if not r["a"] else ["VS+SMA"]) + ([] if not r["b"] else ["SPURT TREND"])), "strong_time": r["strong_time"].strftime("%d %b %H:%M"),
+                      "strong_ago": r["strong_ago"], "entry": round(r["entry"], 2), "sl": round(r["sl"], 2), "risk_pct": round(r["risk_pct"], 2), "vx": round(r["vx"], 1),
+                      "t1": round(r["entry"] + risk, 2), "t2": round(r["entry"] + 2 * risk, 2), "t3": round(r["entry"] + 3 * risk, 2), "close": None, "final_vx": None,
+                      "note": "candle still forming", "updated": now.strftime("%H:%M:%S")}
+                items.append(it)
+            changed += 1
+            log.info("combo early: %s EARLY COMBO BUY (strong buy %s)", sym, it["strong_time"])
+            send_fn(it)
+        return changed
+    except Exception as e:
+        log.warning("combo early tick failed: %s", e)
+        return 0
+
+
+_CCOLS = ["date", "alert_time", "candle", "symbol", "status", "strong_buy_candle", "candles_after_strong_buy", "spurt_signal", "entry", "sl", "risk_pct", "t1", "t2", "t3",
+          "volume_x_at_alert", "volume_x_at_close", "close_of_candle", "note"]
+
+
+def combo_csv(day=None):
+    out = StringIO()
+    w = csv.writer(out)
+    w.writerow(_CCOLS)
+    a = _cread()
+    for d in sorted(a):
+        if day and d != day:
+            continue
+        for x in a[d]:
+            w.writerow([d, x["time"], x["slot"][11:], x["symbol"], x["status"], x["strong_time"], x["strong_ago"], x["spurt"], x["entry"], x["sl"], x["risk_pct"], x["t1"], x["t2"],
+                        x["t3"], x["vx"], x.get("final_vx"), x.get("close"), x.get("note", "")])
+    return out.getvalue()
+
+
+def combo_html(day=None):
+    a = _cread()
+    days = sorted(a)
+    show = day or _now().strftime("%Y-%m-%d")
+    col = {"EARLY": "#ffd54f", "CONFIRMED": "#7be08a", "FADED": "#ff7070", "NO DATA": "#9fb0c0"}
+    rows = "".join(
+        "<tr><td>%s</td><td>%s</td><td><b>%s</b></td><td style='color:%s'><b>%s</b></td><td>%s (%s candles before)</td><td>%s</td><td>%s</td><td>%s</td><td>%s%%</td><td>%s / %s / %s</td>"
+        "<td>%sx</td><td>%s</td><td>%s</td></tr>" % (x["slot"][11:], x["time"], html.escape(x["symbol"]), col.get(x["status"], "#e6edf3"), x["status"], x["strong_time"], x["strong_ago"],
+                                                    x["spurt"], x["entry"], x["sl"], x["risk_pct"], x["t1"], x["t2"], x["t3"], x["vx"], x.get("close") or "-", html.escape(x.get("note", "")))
+        for x in reversed(a.get(show, [])))
+    chips = " ".join("<a href='?date=%s' style='color:#8ab4f8'>%s</a>" % (d, d) for d in days[-10:])
+    return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='20'><title>Early combo buy</title>%s</head><body>"
+            "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>SPURT COMBO v12: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
+            "Alert comes while the 5-minute candle is STILL FORMING; after it closes the row becomes CONFIRMED or FADED. Only stocks of today's early volume spurt list are looked at. "
+            "Alert only, no order. Now %s IST. <a href='/combo_early.csv' target='_blank' rel='noopener'>CSV (all days)</a> &middot; <a href='/early_follow' target='_blank' rel='noopener'>Early follow</a></p>"
+            "<p>Days: %s</p>%s</body></html>") % (_CSS, show, COMBO_SEQ_N, _now().strftime("%H:%M:%S"), chips or "-",
+                                                    ("<table><tr><th>Candle</th><th>Alert</th><th>Stock</th><th>Status</th><th>Strong Buy</th><th>Spurt signal</th><th>Entry (at alert)</th><th>SL</th>"
+                                                     "<th>Risk</th><th>T1 / T2 / T3</th><th>Volume x</th><th>Candle close</th><th>Note</th></tr>" + rows + "</table>") if rows else "<p>No early combo alert on this day.</p>")
+
+
+
 def register(app, admin_check=None):
     """Adds /early_follow and /early_follow.csv and starts the watcher (called from daily_scan.register, like the plan page)."""
     global _started
@@ -627,6 +937,19 @@ def register(app, admin_check=None):
         name = "early_follow_%s.csv" % (datetime.strptime(d, "%Y-%m-%d").strftime("%d-%m-%Y") if d else "all_days_" + _now().strftime("%d-%m-%Y"))
         return Response(csv_text(d), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=" + name})
 
+    def _cpage():
+        try:
+            d = request.args.get("date", "")
+            return combo_html(d if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else None)
+        except Exception:
+            log.exception("/combo_early failed")
+            return "<p>Early combo page failed - see the logs.</p>", 500
+
+    def _ccsv():
+        return Response(combo_csv(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=combo_early_all_days_%s.csv" % _now().strftime("%d-%m-%Y")})
+
+    app.add_url_rule("/combo_early", "combo_early_page", _cpage, methods=["GET"])
+    app.add_url_rule("/combo_early.csv", "combo_early_csv", _ccsv, methods=["GET"])
     app.add_url_rule("/early_follow", "early_follow_page", _page, methods=["GET"])
     app.add_url_rule("/early_follow.csv", "early_follow_csv", _csv, methods=["GET"])
     if ON and not _started:
