@@ -1,5 +1,5 @@
 """
-VERSION: v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
+VERSION: v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
 WHY   The swing scan sees a 30m / 60m signal only AFTER the candle closes, then needs 1-3 minutes to scan ~800 stocks, and it sees the break of the signal candle's high only at the NEXT
@@ -629,13 +629,13 @@ STRONG_ON = True                       # ALSO a separate STRONG BUY alert (CONSO
 STRONG_MAX_ALERTS = 60                 # STRONG BUY phone alerts per day
 COMBO_SCREEN_RATIO = 2.0               # cheap screen over ALL stocks (the 2-minute quote reads of spurt10_live): volume of the last minutes per 5 min >= this x the stock's own pace of the day ...
 COMBO_SCREEN_MOVE = 0.2                # ... and the price is up at least this % over the same minutes -> the stock's 5-minute candles are downloaded and judged
-COMBO_SCREEN_MAX = 40                  # screened stocks downloaded per look (the biggest ratios first)
+COMBO_SCREEN_MAX = 15                  # screened stocks downloaded per look (the biggest ratios first)
 COMBO_REEVAL_SEC = 100                 # a stock is judged again in the same candle only after this many seconds
-COMBO_MAX_FETCH = 40                   # stock downloads per look
+COMBO_MAX_FETCH = 15                   # stock downloads per look
 COMBO_MAX_ALERTS = 40                  # phone alerts per day
 COMBO_HIT_AGE_MIN = 45
 CARRY_FROM = (15, 45)                  # after the close the day's STRONG BUYs are scanned once and stored (also by hand: /combo_carry_run)
-CARRY_WORKERS = 4
+CARRY_WORKERS = 2
 CARRY_MAX_FETCH = 60                   # carried-over stocks looked at per 5-minute candle                 # a stock stays a candidate for this long after it was on the early spurt list
 CPATH = os.path.join(sw.RESULTS_DIR, "combo_early.json")
 _cdone = {}                            # (symbol, 5-min slot) -> time it was last judged
@@ -1028,6 +1028,7 @@ def combo_tick(now=None, fetch=None, candidates=None, send_fn=None):
         for k in [k for k in _cdone if k[1] != slot]:
             _cdone.pop(k, None)
         done_n = 0
+        log.info("combo early: %d candidate(s) this look (max %d downloaded)", len(cands), COMBO_MAX_FETCH)
         for sym, sid in cands:
             if done_n >= COMBO_MAX_FETCH:
                 break
