@@ -1,5 +1,5 @@
 """
-VERSION: v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
+VERSION: v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
 WHY   The swing scan sees a 30m / 60m signal only AFTER the candle closes, then needs 1-3 minutes to scan ~800 stocks, and it sees the break of the signal candle's high only at the NEXT
@@ -546,6 +546,9 @@ def _loop():
             if _become_leader():
                 tick()
                 combo_tick()
+                fv_tick()
+                fw_tick()
+                fu_tick()
         except Exception as e:
             log.warning("early follow loop: %s", e)
         time.sleep(POLL)
@@ -781,7 +784,12 @@ def _csend(it):
         try:
             import requests
             r = it["entry"] - it["sl"]
-            if it.get("kind") == "STRONG":
+            if it.get("kind") == "FIRSTVOL":
+                title = "FIRST VOLUME CANDLE BUY - %s" % it["symbol"]
+                body = ("%s  now Rs %.2f   first volume candle of the day: %sx volume, green, closed near its high\nEntry = high %.2f | SL = low %.2f (%.1f%%) | Qty %d (risk Rs %d)\nT1 %.2f | T2 %.2f | T3 %.2f\n"
+                        "Candle %s is CLOSED. Buy only when price is above the entry high.") % (
+                    it["symbol"], it["price"], it["vx"], it["entry"], it["sl"], it["risk_pct"], it["qty"], COMBO_RISK_RS, it["t1"], it["t2"], it["t3"], it["slot"][11:])
+            elif it.get("kind") == "STRONG":
                 title = "EARLY STRONG BUY - %s" % it["symbol"]
                 body = ("%s  now Rs %.2f   volume %sx   (CONSOL BOX breakout, candle still forming)\nEntry = high %.2f | SL = box bottom %.2f (%.1f%%) | Qty %d (risk Rs %d)\nT1 %.2f | T2 %.2f | T3 %.2f\n"
                         "The page /combo_early shows CONFIRMED / FADED after the candle closes.") % (
@@ -1036,6 +1044,11 @@ def combo_tick(now=None, fetch=None, candidates=None, send_fn=None):
             with _clocked() as a:
                 for x in a.get(day, []):
                     if x["id"] == it["id"] and x["status"] == "EARLY":
+                        if ok and x.get("kind", "COMBO") == "COMBO" and not x.get("fwd"):
+                            _en = round(max(float(x["entry"]), float(row["high"])), 2)
+                            _rk = _en - float(x["sl"])
+                            x.update(fwd="WAIT", entry=_en, t1=round(_en + _rk, 2), t2=round(_en + 2 * _rk, 2), t3=round(_en + 3 * _rk, 2),
+                                     risk_pct=round(_rk / _en * 100.0, 2), qty=int(COMBO_RISK_RS // _rk) if _rk > 0 else 0)
                         x.update(status="CONFIRMED" if ok else "FADED", close=round(float(row["close"]), 2), final_vx=round(float(r["vx"]), 1) if r else None,
                                  note=("the signal held at the candle close" if ok else "the closed candle no longer met the rules (volume / colour / SMA / box)"),
                                  updated=now.strftime("%H:%M:%S"))
@@ -1094,8 +1107,369 @@ def combo_tick(now=None, fetch=None, candidates=None, send_fn=None):
         return 0
 
 
+
+# ---- FIRST VOLUME CANDLE (same rules as FIRST_VOLUME_CANDLE_v6.pine): the FIRST candle of the day with volume >= FV_MULT x the average of the 50 candles before it; BUY only if it is GREEN, closes at
+#      least FV_CLOSE_PCT % up its range and closes above SMA 9/21/60 with SMA 9 > 21 > 60. Entry = its HIGH, SL = its LOW, T1/T2/T3 = 1R/2R/3R, Qty = COMBO_RISK_RS / (Entry - SL). ALERT ONLY.
+#      Candidates (no extra scan of all stocks): the biggest turnover so far (quotes already read every 2 minutes) before 09:40, plus the quick price/volume screen all morning.
+FV_ON = True
+FV_MULT = 10.0
+FV_CLOSE_PCT = 60.0
+FV_FROM = (9, 20)                      # the first 5-minute candle closes at 09:20
+FV_TO = (11, 0)
+FV_MAX_AGE_MIN = 12                    # a first volume candle older than this (minutes since it closed) is no longer alerted
+FV_TOP_TURNOVER = 60                   # before 09:40: the biggest turnover stocks are looked at
+FV_MAX_FETCH = 15                      # stock downloads per look (a look every 20 s)
+FV_MAX_ALERTS = 30
+_fvdone = {}                           # (symbol, 5-min slot) -> looked at
+_fvstat = {"at": "-", "cands": 0, "done": 0, "alerts": 0}
+
+
+def fv_eval(d, today, now_naive, mult=FV_MULT, close_pct=FV_CLOSE_PCT):
+    """d: 5-minute candles (IST start times), oldest first, today's included. Returns a dict when TODAY'S FIRST VOLUME CANDLE (closed, not older than FV_MAX_AGE_MIN) passes every rule, else None."""
+    n = len(d)
+    if n < 70:
+        return None
+    idx = d.index
+    o = d["open"].to_numpy(float)
+    h = d["high"].to_numpy(float)
+    l = d["low"].to_numpy(float)
+    c = d["close"].to_numpy(float)
+    v = d["volume"].to_numpy(float)
+    vs, cs = pd.Series(v), pd.Series(c)
+    avg50p = vs.rolling(50).mean().shift(1).to_numpy()
+    m9, m21, m60 = cs.rolling(9).mean().to_numpy(), cs.rolling(21).mean().to_numpy(), cs.rolling(60).mean().to_numpy()
+    first = None
+    for i in range(n):
+        if idx[i].strftime("%Y-%m-%d") != today:
+            continue
+        end = idx[i] + pd.Timedelta(minutes=5)
+        if end > now_naive:
+            break                                                             # still forming: not judged
+        if avg50p[i] > 0 and v[i] >= mult * avg50p[i]:
+            first = i
+            break
+    if first is None:
+        return None
+    i = first
+    age = (now_naive - (idx[i] + pd.Timedelta(minutes=5))).total_seconds() / 60.0
+    if age > FV_MAX_AGE_MIN or np.isnan(m60[i]) or h[i] <= l[i]:
+        return None
+    pos = (c[i] - l[i]) / (h[i] - l[i]) * 100.0
+    ok = bool(c[i] > o[i] and pos >= close_pct and c[i] > m9[i] and c[i] > m21[i] and c[i] > m60[i] and m9[i] > m21[i] > m60[i])
+    if not ok:
+        return None
+    return {"slot": idx[i], "high": float(h[i]), "low": float(l[i]), "close": float(c[i]), "vx": float(v[i] / avg50p[i]), "pos": float(pos), "last": float(c[-1])}
+
+
+def _fv_candidates(now):
+    out, seen = [], set()
+    try:
+        import spurt10_live as sp
+        uni = dict(sp._load_universe())
+        mins = now.hour * 60 + now.minute
+        snaps = list(sp._early.get("snaps") or [])
+        if mins < 9 * 60 + 40 and snaps and sp._early.get("date") == now.strftime("%Y-%m-%d"):
+            q = snaps[-1][1]
+            rk = []
+            for sym, (px, vol) in q.items():
+                if sym in uni and px >= sp.MIN_PRICE and vol > 0 and not sp._thin_now(sym):
+                    rk.append((px * vol, sym))
+            rk.sort(reverse=True)
+            for _t, sym in rk[:FV_TOP_TURNOVER]:
+                seen.add(sym)
+                out.append((sym, str(uni[sym])))
+    except Exception as e:
+        log.warning("first volume candle: turnover list failed: %s", e)
+    for sym, sid, _r in screen_candidates(now):
+        if sym not in seen:
+            seen.add(sym)
+            out.append((sym, sid))
+    return out
+
+
+def fv_tick(now=None, fetch=None, candidates=None, send_fn=None):
+    """One look for the FIRST VOLUME CANDLE alert. Returns the number of new alerts. Never raises."""
+    try:
+        now = now or _now()
+        if not (FV_ON and COMBO_ON and ON) or now.weekday() >= 5:
+            return 0
+        mins = now.hour * 60 + now.minute
+        if not (FV_FROM[0] * 60 + FV_FROM[1] <= mins <= FV_TO[0] * 60 + FV_TO[1]) or now.second < 5 and mins == FV_FROM[0] * 60 + FV_FROM[1]:
+            return 0
+        fetch = fetch or _cfetch
+        send_fn = send_fn or _csend
+        day = now.strftime("%Y-%m-%d")
+        slot = _slot_start(now)
+        nowv = now.replace(tzinfo=None)
+        cands = candidates if candidates is not None else _fv_candidates(now)
+        for k in [k for k in _fvdone if k[1] != slot]:
+            _fvdone.pop(k, None)
+        _fvstat.update(at=now.strftime("%H:%M:%S"), cands=len(cands), done=0)
+        log.info("first volume candle: %d candidate(s) this look (max %d downloaded)", len(cands), FV_MAX_FETCH)
+        new, done_n = 0, 0
+        for sym, sid in cands:
+            if done_n >= FV_MAX_FETCH:
+                break
+            if (sym, slot) in _fvdone:
+                continue
+            _fvdone[(sym, slot)] = now
+            done_n += 1
+            _fvstat["done"] = done_n
+            d = fetch(sid)
+            if d is None or len(d) == 0:
+                continue
+            r = fv_eval(d, day, nowv)
+            if not r:
+                continue
+            iid = "FV|%s|%s" % (sym, day)
+            risk = r["high"] - r["low"]
+            with _clocked() as a:
+                items = a.setdefault(day, [])
+                if any(x["id"] == iid for x in items) or sum(1 for x in items if x.get("kind") == "FIRSTVOL") >= FV_MAX_ALERTS:
+                    continue
+                ent, sl = round(r["high"], 2), round(r["low"], 2)
+                it = {"id": iid, "kind": "FIRSTVOL", "symbol": sym, "sid": sid, "slot": r["slot"].strftime("%Y-%m-%d %H:%M"), "time": now.strftime("%H:%M:%S"), "status": "SIGNAL",
+                      "spurt": "-", "strong_time": r["slot"].strftime("%d %b %H:%M"), "strong_ago": 0, "price": round(r["last"], 2), "entry": ent, "sl": sl,
+                      "risk_pct": round(risk / ent * 100.0, 2), "qty": int(COMBO_RISK_RS // risk) if risk > 0 else 0, "vx": round(r["vx"], 1),
+                      "t1": round(ent + risk, 2), "t2": round(ent + 2 * risk, 2), "t3": round(ent + 3 * risk, 2), "close": round(r["close"], 2), "final_vx": round(r["vx"], 1),
+                      "note": "candle closed; close at %.0f%% of its range" % r["pos"], "updated": now.strftime("%H:%M:%S"), "fwd": "WAIT"}
+                if it["qty"] < 1:
+                    continue
+                items.append(it)
+            new += 1
+            _fvstat["alerts"] += 1
+            log.info("first volume candle: %s %.0fx  entry %.2f sl %.2f", sym, r["vx"], ent, sl)
+            send_fn(it)
+        return new
+    except Exception as e:
+        log.warning("first volume candle tick failed: %s", e)
+        return 0
+
+
+
+# ---- SEND TO THE DHAN BRIDGE, 1 SHARE (v11). Same route and payload as scanner_trade.py: "source":"scanner", qty 1, fixed_lot. The bridge's own scanner-auto switch (/scanner_auto page) is the final gate: switch it off and
+#      nothing is traded. FIRST VOLUME CANDLE and COMBO BUY are watched as a STOP ENTRY: the order is sent when the price breaks ABOVE the signal candle's high (but not more than FW_MAX_ABOVE_PCT above it = never chase),
+#      not before; it is dropped if the price falls to the SL first, or after FW_WAIT_MIN minutes. The price comes from the quote reads already made every 2 minutes (no Dhan call).
+FW_ON = True
+FW_TYPES = {"FIRSTVOL": "FIRST_VOL_BUY", "COMBO": "COMBO_BUY"}
+FW_WAIT_MIN = 45
+FW_MAX_ABOVE_PCT = 0.3
+FW_UNTIL = (14, 30)
+FW_QUOTE_MAX_AGE_SEC = 300
+
+
+def _fw_price(sym):
+    try:
+        import spurt10_live as sp
+        snaps = list(sp._early.get("snaps") or [])
+        if not snaps:
+            return None
+        t, q = snaps[-1]
+        if time.time() - t > FW_QUOTE_MAX_AGE_SEC:
+            return None
+        v = q.get(sym)
+        return float(v[0]) if v else None
+    except Exception:
+        return None
+
+
+def _fw_url():
+    try:
+        import scanner_trade
+        return scanner_trade.BRIDGE_URL
+    except Exception:
+        import plan_page
+        return plan_page.BRIDGE_URL
+
+
+def _fw_post(it, px):
+    """Sends one signal to the bridge. Returns the answer text."""
+    import requests
+    r = it["entry"] - it["sl"]
+    payload = {"type": FW_TYPES[it["kind"]], "symbol": it["symbol"], "side": "buy", "price": round(round(px / 0.05) * 0.05, 2), "sl": it["sl"],
+               "t1": it["t1"], "t2": it["t2"], "t3": it["t3"], "t4": round(it["entry"] + 4 * r, 2), "t5": round(it["entry"] + 5 * r, 2), "t6": round(it["entry"] + 6 * r, 2),
+               "qty": 1, "fixed_lot": "true", "source": "scanner", "tf": 5}
+    last = ""
+    for _n in range(3):
+        try:
+            resp = requests.post(_fw_url(), json=payload, timeout=15)
+            last = "HTTP %s %s" % (resp.status_code, (resp.text or "")[:80])
+            if resp.status_code < 500:
+                break
+        except Exception as e:
+            last = "error: %s" % e
+        time.sleep(5)
+    return last
+
+
+def fw_tick(now=None, price_fn=None, post_fn=None):
+    """Looks at every signal of today that waits for its entry (fwd == WAIT) and sends it to the bridge when the price breaks above the signal high. Returns the number sent. Never raises."""
+    try:
+        now = now or _now()
+        if not (FW_ON and COMBO_ON and ON) or now.weekday() >= 5:
+            return 0
+        day = now.strftime("%Y-%m-%d")
+        waiting = [x for x in _cread().get(day, []) if x.get("fwd") == "WAIT"]
+        if not waiting:
+            return 0
+        price_fn = price_fn or _fw_price
+        post_fn = post_fn or _fw_post
+        sent = 0
+        for it in waiting:
+            px = price_fn(it["symbol"])
+            verdict, ans = None, ""
+            age = (now.replace(tzinfo=None) - datetime.strptime(day + " " + it["time"], "%Y-%m-%d %H:%M:%S")).total_seconds() / 60.0
+            if now.hour * 60 + now.minute > FW_UNTIL[0] * 60 + FW_UNTIL[1] or age > FW_WAIT_MIN:
+                verdict, ans = "EXPIRED", "entry (high %.2f) was not broken in time - not sent" % it["entry"]
+            elif px is None:
+                continue
+            elif px <= it["sl"]:
+                verdict, ans = "SL FIRST", "price %.2f went to the SL %.2f before the entry - not sent" % (px, it["sl"])
+            elif px > it["entry"] * (1 + FW_MAX_ABOVE_PCT / 100.0):
+                verdict, ans = "RAN AWAY", "price %.2f is more than %.1f%% above the entry %.2f - not chased" % (px, FW_MAX_ABOVE_PCT, it["entry"])
+            elif px >= it["entry"]:
+                ans = post_fn(it, px)
+                verdict = "SENT"
+            else:
+                continue
+            with _clocked() as a:
+                for x in a.get(day, []):
+                    if x["id"] == it["id"] and x.get("fwd") == "WAIT":
+                        x.update(fwd=verdict, fwd_note=ans, fwd_at=now.strftime("%H:%M:%S"))
+            log.info("bridge send %s %s: %s %s", it["symbol"], it["kind"], verdict, ans)
+            if verdict == "SENT":
+                sent += 1
+        return sent
+    except Exception as e:
+        log.warning("bridge send tick failed: %s", e)
+        return 0
+
+
+
+# ---- FOLLOW-UP DATA (v12): what every FIRST VOLUME CANDLE / COMBO BUY signal did on the signal day and the next 2 trading days, written into the same CSV, so you can decide later which signals can be kept for SWING.
+#      Run once a day after FU_FROM; 1 candle download per signal (5-minute candles, the same download the scanner already uses). Entry = the signal high (first candle after the signal that trades at/above it).
+FU_ON = True
+FU_FROM = (16, 0)
+FU_KINDS = ("FIRSTVOL", "COMBO")
+FU_DAYS_BACK = 10                      # signals up to this many calendar days old are followed
+FU_COLS = ["entered", "entry_time", "d0_result", "d0_close_R", "d1_open_R", "d1_close_R", "d2_open_R", "d2_close_R", "max_R_2d", "min_R_2d", "sl_day", "t1_day", "t2_day", "t3_day", "days_after_seen", "fu_done"]
+_fu = {"day": "", "running": False, "msg": ""}
+
+
+def fu_calc(d, it):
+    """d: 5-minute candles (IST start times) holding the signal day and the days after it. it: the stored signal. Returns the follow-up dict (all values plain text / numbers)."""
+    ent, sl = float(it["entry"]), float(it["sl"])
+    rk = ent - sl
+    if rk <= 0:
+        return None
+    day = it["slot"][:10]
+    st = pd.Timestamp(it["slot"]) + pd.Timedelta(minutes=5)
+    dates = sorted({x.strftime("%Y-%m-%d") for x in d.index})
+    after = [x for x in dates if x > day]
+    tg = [float(it["t1"]), float(it["t2"]), float(it["t3"])]
+    R = lambda px: round((px - ent) / rk, 2)
+    out = {"entered": "N", "entry_time": "", "d0_result": "NOENTRY", "d0_close_R": "", "d1_open_R": "", "d1_close_R": "", "d2_open_R": "", "d2_close_R": "", "max_R_2d": "", "min_R_2d": "",
+           "sl_day": "-", "t1_day": "-", "t2_day": "-", "t3_day": "-", "days_after_seen": min(len(after), 2), "fu_done": ("Y" if len(after) >= 2 else "N")}
+    keep = [x for x in [day] + after[:2]]
+    rows = d[(d.index >= st) & (d.index.strftime("%Y-%m-%d").isin(keep))]
+    entered, hi_r, lo_r = False, None, None
+    d0_sl, d0_best = False, 0
+    for ts, r in rows.iterrows():
+        dd = ts.strftime("%Y-%m-%d")
+        di = keep.index(dd)
+        h, l = float(r["high"]), float(r["low"])
+        if not entered:
+            if h >= ent:
+                entered = True
+                out["entered"], out["entry_time"] = "Y", ts.strftime("%d %b %H:%M")
+            else:
+                continue
+        hi_r = R(h) if hi_r is None else max(hi_r, R(h))
+        lo_r = R(l) if lo_r is None else min(lo_r, R(l))
+        if l <= sl and out["sl_day"] == "-":
+            out["sl_day"] = "D%d" % di
+            if di == 0:
+                d0_sl = True
+        for k, lv in enumerate(tg):
+            key = "t%d_day" % (k + 1)
+            if h >= lv and out[key] == "-" and not (di == 0 and d0_sl):
+                out[key] = "D%d" % di
+                if di == 0:
+                    d0_best = max(d0_best, k + 1)
+    if entered:
+        out["max_R_2d"], out["min_R_2d"] = hi_r, lo_r
+        out["d0_result"] = "SL" if d0_sl else ("T%d" % d0_best if d0_best else "OPEN")
+    for i, dd in enumerate(keep):
+        sub = d[d.index.strftime("%Y-%m-%d") == dd]
+        if len(sub) == 0:
+            continue
+        if i == 0 and entered:
+            out["d0_close_R"] = R(float(sub["close"].iloc[-1]))
+        elif i == 1:
+            out["d1_open_R"], out["d1_close_R"] = R(float(sub["open"].iloc[0])), R(float(sub["close"].iloc[-1]))
+        elif i == 2:
+            out["d2_open_R"], out["d2_close_R"] = R(float(sub["open"].iloc[0])), R(float(sub["close"].iloc[-1]))
+    return out
+
+
+def fu_run(now=None, fetch=None):
+    """Fills the follow-up of every open signal of the last FU_DAYS_BACK days. Never raises."""
+    if _fu["running"]:
+        return
+    _fu.update(running=True, msg="running")
+    try:
+        now = now or _now()
+        fetch = fetch or _cfetch
+        a = _cread()
+        todo = []
+        for dd in sorted(a)[-FU_DAYS_BACK:]:
+            for x in a[dd]:
+                if x.get("kind", "COMBO") in FU_KINDS and x.get("status") != "FADED" and (x.get("fu") or {}).get("fu_done") != "Y":
+                    todo.append((dd, x["id"], x["sid"], x))
+        n = 0
+        for dd, iid, sid, x in todo:
+            try:
+                d = fetch(sid)
+                if d is None or len(d) == 0:
+                    continue
+                res = fu_calc(d, x)
+                if not res:
+                    continue
+                with _clocked() as b:
+                    for y in b.get(dd, []):
+                        if y["id"] == iid:
+                            y["fu"] = res
+                n += 1
+            except Exception as e:
+                log.warning("follow-up %s failed: %s", x.get("symbol"), e)
+            time.sleep(1.0)
+        _fu["msg"] = "done: %d signal(s) followed" % n
+        log.info("follow-up data: %s", _fu["msg"])
+    except Exception as e:
+        _fu["msg"] = "failed: %s" % e
+        log.warning("follow-up failed: %s", e)
+    finally:
+        _fu["running"] = False
+
+
+def fu_tick(now=None):
+    try:
+        now = now or _now()
+        if not (FU_ON and COMBO_ON and ON) or now.weekday() >= 5 or now.hour * 60 + now.minute < FU_FROM[0] * 60 + FU_FROM[1] or _fu["day"] == now.strftime("%Y-%m-%d") or _fu["running"]:
+            return
+        _fu["day"] = now.strftime("%Y-%m-%d")
+        threading.Thread(target=fu_run, daemon=True, name="combo-followup").start()
+    except Exception:
+        pass
+
+
 _CCOLS = ["date", "alert_time", "candle", "kind", "symbol", "status", "price_at_alert", "strong_buy_candle", "candles_after_strong_buy", "spurt_signal", "entry_high", "sl", "risk_pct", "qty_risk_%d" % int(COMBO_RISK_RS),
-          "t1", "t2", "t3", "volume_x_at_alert", "volume_x_at_close", "close_of_candle", "note"]
+          "t1", "t2", "t3", "volume_x_at_alert", "volume_x_at_close", "close_of_candle", "note"] + ["fu_" + c for c in FU_COLS]
+
+
+def _kname(x):
+    k = x.get("kind")
+    return "FIRST VOLUME CANDLE" if k == "FIRSTVOL" else ("STRONG BUY" if k == "STRONG" else "COMBO BUY")
 
 
 def combo_csv(day=None):
@@ -1107,8 +1481,8 @@ def combo_csv(day=None):
         if day and d != day:
             continue
         for x in a[d]:
-            w.writerow([d, x["time"], x["slot"][11:], "STRONG BUY" if x.get("kind") == "STRONG" else "COMBO BUY", x["symbol"], x["status"], x.get("price", ""), x["strong_time"], x["strong_ago"],
-                        x["spurt"], x["entry"], x["sl"], x["risk_pct"], x.get("qty", ""), x["t1"], x["t2"], x["t3"], x["vx"], x.get("final_vx"), x.get("close"), x.get("note", "")])
+            w.writerow([d, x["time"], x["slot"][11:], _kname(x), x["symbol"], x["status"], x.get("price", ""), x["strong_time"], x["strong_ago"],
+                        x["spurt"], x["entry"], x["sl"], x["risk_pct"], x.get("qty", ""), x["t1"], x["t2"], x["t3"], x["vx"], x.get("final_vx"), x.get("close"), x.get("note", "")] + [(x.get("fu") or {}).get(c, "") for c in FU_COLS])
     return out.getvalue()
 
 
@@ -1116,12 +1490,12 @@ def combo_html(day=None):
     a = _cread()
     days = sorted(a)
     show = day or _now().strftime("%Y-%m-%d")
-    col = {"EARLY": "#ffd54f", "CONFIRMED": "#7be08a", "FADED": "#ff7070", "NO DATA": "#9fb0c0"}
+    col = {"SIGNAL": "#7be08a", "EARLY": "#ffd54f", "CONFIRMED": "#7be08a", "FADED": "#ff7070", "NO DATA": "#9fb0c0"}
     rows = "".join(
         "<tr><td>%s</td><td>%s</td><td><b>%s</b></td><td>%s</td><td style='color:%s'><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s%%</td><td>%s</td><td>%s / %s / %s</td>"
-        "<td>%sx</td><td>%s</td><td>%s</td></tr>" % (x["slot"][11:], x["time"], html.escape(x["symbol"]), "STRONG BUY" if x.get("kind") == "STRONG" else "COMBO BUY", col.get(x["status"], "#e6edf3"),
-                                                    x["status"], ("box breakout" if x.get("kind") == "STRONG" else "%s (%s candles before) + %s" % (x["strong_time"], x["strong_ago"], x["spurt"])),
-                                                    x.get("price", "-"), x["entry"], x["sl"], x["risk_pct"], x.get("qty", "-"), x["t1"], x["t2"], x["t3"], x["vx"], x.get("close") or "-", html.escape(x.get("note", "")))
+        "<td>%sx</td><td>%s</td><td>%s</td></tr>" % (x["slot"][11:], x["time"], html.escape(x["symbol"]), _kname(x), col.get(x["status"], "#e6edf3"),
+                                                    x["status"], ("box breakout" if x.get("kind") == "STRONG" else ("first volume candle %sx" % x["vx"] if x.get("kind") == "FIRSTVOL" else "%s (%s candles before) + %s" % (x["strong_time"], x["strong_ago"], x["spurt"]))),
+                                                    x.get("price", "-"), x["entry"], x["sl"], x["risk_pct"], x.get("qty", "-"), x["t1"], x["t2"], x["t3"], x["vx"], x.get("close") or "-", html.escape(x.get("note", "") + ((" | bridge: " + x["fwd"] + " " + x.get("fwd_note", "")) if x.get("fwd") else "")))
         for x in reversed(a.get(show, [])))
     chips = " ".join("<a href='?date=%s' style='color:#8ab4f8'>%s</a>" % (d, d) for d in days[-10:])
     d0, info = carry_load(_now().strftime("%Y-%m-%d") if not day else day)
@@ -1131,8 +1505,8 @@ def combo_html(day=None):
     carry_html = ("<h3>STRONG BUYs carried over from %s (%s stocks scanned %s, %d still valid)</h3>%s" % (
         d0, info["stocks"], info["scanned_at"], len(info["items"]), ("<table><tr><th>Stock</th><th>Strong Buy candle</th><th>Candles before the close</th><th>Valid for this many candles of the next session</th>"
                                                                       "<th>Close</th></tr>" + cr + "</table>") if cr else "<p>None.</p>")) if info else "<h3>No carried-over STRONG BUY scan stored yet.</h3>"
-    carry_html += "<p style='color:#9fb0c0'>Scan status: %s. <a href='/combo_carry_run' target='_blank' rel='noopener'>Run the scan now</a> (about the last session's candles; takes a few minutes). Done automatically after %02d:%02d on every trading day. Last look: %s, %d candidate(s), %d downloaded.</p>" % (
-        html.escape(_carry["msg"] or "idle") + ((" %d / %d" % (_carry["done"], _carry["total"])) if _carry["running"] else ""), CARRY_FROM[0], CARRY_FROM[1], _look["at"], _look["cands"], _look["done"])
+    carry_html += "<p style='color:#9fb0c0'>Scan status: %s. <a href='/combo_carry_run' target='_blank' rel='noopener'>Run the scan now</a> (about the last session's candles; takes a few minutes). Done automatically after %02d:%02d on every trading day. Last look: %s, %d candidate(s), %d downloaded. First volume candle look: %s, %d candidate(s), %d downloaded, %d alert(s) today.</p>" % (
+        html.escape(_carry["msg"] or "idle") + ((" %d / %d" % (_carry["done"], _carry["total"])) if _carry["running"] else ""), CARRY_FROM[0], CARRY_FROM[1], _look["at"], _look["cands"], _look["done"], _fvstat["at"], _fvstat["cands"], _fvstat["done"], _fvstat["alerts"])
     return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='20'><title>Early combo buy</title>%s</head><body>"
             "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>early_follow v9 &middot; SPURT COMBO: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
             "Alert comes while the 5-minute candle is STILL FORMING; after it closes the row becomes CONFIRMED or FADED. Looked at: ALL stocks through the quick price/volume screen, plus the carried-over STRONG BUYs and today's early spurt list. "
