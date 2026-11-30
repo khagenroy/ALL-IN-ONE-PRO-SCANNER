@@ -1,5 +1,5 @@
 """
-VERSION: v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
+VERSION: v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
 WHY   The swing scan sees a 30m / 60m signal only AFTER the candle closes, then needs 1-3 minutes to scan ~800 stocks, and it sees the break of the signal candle's high only at the NEXT
@@ -640,6 +640,7 @@ CARRY_MAX_FETCH = 60                   # carried-over stocks looked at per 5-min
 CPATH = os.path.join(sw.RESULTS_DIR, "combo_early.json")
 _cdone = {}                            # (symbol, 5-min slot) -> time it was last judged
 _ctried = {}                           # item id -> last confirm attempt time
+_look = {"at": "-", "cands": 0, "done": 0}
 _carry = {"running": False, "done": 0, "total": 0, "msg": ""}
 
 
@@ -1054,6 +1055,7 @@ def combo_tick(now=None, fetch=None, candidates=None, send_fn=None):
             _cdone.pop(k, None)
         done_n = 0
         log.info("combo early: %d candidate(s) this look (max %d downloaded)", len(cands), COMBO_MAX_FETCH)
+        _look.update(at=now.strftime("%H:%M:%S"), cands=len(cands), done=0)
         for sym, sid in cands:
             if done_n >= COMBO_MAX_FETCH:
                 break
@@ -1062,6 +1064,7 @@ def combo_tick(now=None, fetch=None, candidates=None, send_fn=None):
                 continue
             _cdone[(sym, slot)] = now
             done_n += 1
+            _look["done"] = done_n
             d = fetch(sid)
             if d is None or len(d) == 0 or d.index[-1] != slot:
                 continue                                                      # no forming candle in the data -> nothing to judge early
@@ -1128,11 +1131,11 @@ def combo_html(day=None):
     carry_html = ("<h3>STRONG BUYs carried over from %s (%s stocks scanned %s, %d still valid)</h3>%s" % (
         d0, info["stocks"], info["scanned_at"], len(info["items"]), ("<table><tr><th>Stock</th><th>Strong Buy candle</th><th>Candles before the close</th><th>Valid for this many candles of the next session</th>"
                                                                       "<th>Close</th></tr>" + cr + "</table>") if cr else "<p>None.</p>")) if info else "<h3>No carried-over STRONG BUY scan stored yet.</h3>"
-    carry_html += "<p style='color:#9fb0c0'>Scan status: %s. <a href='/combo_carry_run' target='_blank' rel='noopener'>Run the scan now</a> (about the last session's candles; takes a few minutes). Done automatically after %02d:%02d on every trading day.</p>" % (
-        html.escape(_carry["msg"] or "idle") + ((" %d / %d" % (_carry["done"], _carry["total"])) if _carry["running"] else ""), CARRY_FROM[0], CARRY_FROM[1])
+    carry_html += "<p style='color:#9fb0c0'>Scan status: %s. <a href='/combo_carry_run' target='_blank' rel='noopener'>Run the scan now</a> (about the last session's candles; takes a few minutes). Done automatically after %02d:%02d on every trading day. Last look: %s, %d candidate(s), %d downloaded.</p>" % (
+        html.escape(_carry["msg"] or "idle") + ((" %d / %d" % (_carry["done"], _carry["total"])) if _carry["running"] else ""), CARRY_FROM[0], CARRY_FROM[1], _look["at"], _look["cands"], _look["done"])
     return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='20'><title>Early combo buy</title>%s</head><body>"
-            "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>SPURT COMBO v12: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
-            "Alert comes while the 5-minute candle is STILL FORMING; after it closes the row becomes CONFIRMED or FADED. Only stocks of today's early volume spurt list are looked at. "
+            "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>early_follow v9 &middot; SPURT COMBO: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
+            "Alert comes while the 5-minute candle is STILL FORMING; after it closes the row becomes CONFIRMED or FADED. Looked at: ALL stocks through the quick price/volume screen, plus the carried-over STRONG BUYs and today's early spurt list. "
             "Alert only, no order. Now %s IST. <a href='/combo_early.csv' target='_blank' rel='noopener'>CSV (all days)</a> &middot; <a href='/early_follow' target='_blank' rel='noopener'>Early follow</a></p>"
             "<p>Days: %s</p>%s%s</body></html>") % (_CSS, show, COMBO_SEQ_N, _now().strftime("%H:%M:%S"), chips or "-", carry_html,
                                                     ("<table><tr><th>Candle</th><th>Alert</th><th>Stock</th><th>Alert type</th><th>Status</th><th>Signal</th><th>Price at alert</th><th>Entry (high)</th><th>SL</th>"
