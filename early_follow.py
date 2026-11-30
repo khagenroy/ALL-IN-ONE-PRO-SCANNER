@@ -1,5 +1,5 @@
 """
-VERSION: v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
+VERSION: v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
 WHY   The swing scan sees a 30m / 60m signal only AFTER the candle closes, then needs 1-3 minutes to scan ~800 stocks, and it sees the break of the signal candle's high only at the NEXT
@@ -890,11 +890,33 @@ def carry_candidates(now):
 
 def _carry_due(now):
     """True when the end-of-day scan of TODAY has not been stored yet and it is after CARRY_FROM on a weekday."""
-    if now.weekday() >= 5 or now.hour * 60 + now.minute < CARRY_FROM[0] * 60 + CARRY_FROM[1] or _carry["running"]:
+    if now.weekday() >= 5 or _carry["running"]:
+        return False
+    mm = now.hour * 60 + now.minute
+    if 8 * 60 <= mm <= 9 * 60 + 10:       # v6 MORNING CATCH-UP: if the last session's Strong Buys were never stored (service started late / not deployed yet), scan once before the open
+        if _carry.get("morning_try") == now.strftime("%Y-%m-%d"):
+            return False
+        try:
+            with open(CARRY_PATH) as f:
+                newest = max(json.load(f) or {"": 0})
+        except Exception:
+            newest = ""
+        prev = now - timedelta(days=3 if now.weekday() == 0 else 1)
+        if newest >= prev.strftime("%Y-%m-%d"):
+            return False
+        _carry["morning_try"] = now.strftime("%Y-%m-%d")
+        return True
+    if mm < CARRY_FROM[0] * 60 + CARRY_FROM[1]:
         return False
     try:
         with open(CARRY_PATH) as f:
-            return now.strftime("%Y-%m-%d") not in json.load(f)
+            a = json.load(f)
+        e = a.get(now.strftime("%Y-%m-%d"))
+        if e is None:
+            return True
+        # v7: a scan stored BEFORE 15:45 (e.g. run by hand at noon) used half a day of candles - do the real end-of-day scan again
+        hm = str(e.get("scanned_at", ""))[11:16]
+        return bool(hm) and hm < "%02d:%02d" % CARRY_FROM
     except Exception:
         return True
 
