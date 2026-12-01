@@ -16,6 +16,7 @@ Next morning the WATCHER follows ONLY the planned stocks on closed 5-minute cand
 The bridge takes the order with every rule it has (loss lock, 4 symbols a day, cooldown, 14:30 cutoff, one position per stock) - only the 09:30 start rule is relaxed to 09:20 for a PLANNED order.
 Everything is caught and logged. The page places no order by itself; the watcher sends the order through the same bridge webhook as the scanner auto-trade (quantity = Rs 2000 risk / (entry - SL), set by the bridge) (and the bridge's scanner auto-trade switch must be ON).
 """
+# v2 (1 Dec 2026): the watcher is awake from 09:15 (WATCH_FROM) and looks every few seconds right after each 5-minute candle closes; downloads run in parallel. The ORDER still waits for the closed candle (never before 09:20).
 import os
 import re
 import csv
@@ -34,6 +35,8 @@ log = logging.getLogger("plan_page")
 IST = timezone(timedelta(hours=5, minutes=30))
 ON = True
 EARLIEST = (9, 20)               # no order before this (the first 5-minute candle closes)
+WATCH_FROM = (9, 15)             # v2 (1 Dec 2026): the watcher is already AWAKE from the open (looks, downloads) - only the ORDER waits for the first candle to close at 09:20
+POLL_FAST = 4                    # v2: seconds between looks in the first minute after every 5-minute candle closes (the closed candle is picked up within seconds)
 CUTOFF = (14, 30)                # a plan that has not broken by now is EXPIRED
 GAP_TOL_R = 0.25                 # a break candle that closes more than this many R beyond the entry = gapped past the entry
 CLOSE_ZONE_PCT = 25.0            # break candle must close within 25% of its high (BUY) / low (SELL)
@@ -181,7 +184,7 @@ def tick(now=None, bars_fn=None, send_fn=None):
     if not ON or now.weekday() >= 5:
         return 0
     hm = (now.hour, now.minute)
-    if hm < EARLIEST or hm > (15, 0):
+    if hm < WATCH_FROM or hm > (15, 0):
         return 0
     bars_fn = bars_fn or _bars_today
     send_fn = send_fn or _send
@@ -191,9 +194,26 @@ def tick(now=None, bars_fn=None, send_fn=None):
         if p.get("day") != now.strftime("%Y-%m-%d"):
             return 0
         items = [it for it in p["items"] if it.get("status") == "WAITING"]
+    bmap = {}
+    if items:                                                              # v2: all the stocks are downloaded AT THE SAME TIME (not one after the other), so the order is not held up by the number of stocks
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _get(it):
+            try:
+                return it["id"], bars_fn(it["sid"], now)
+            except Exception as e:
+                log.warning("plan: %s download failed: %s", it.get("symbol"), e)
+                return it["id"], None
+        try:
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                bmap = dict(ex.map(_get, items))
+        except Exception as e:
+            log.warning("plan: parallel download failed: %s", e)
     for it in items:
         try:
-            bars = bars_fn(it["sid"], now)
+            bars = bmap.get(it["id"]) if it["id"] in bmap else bars_fn(it["sid"], now)
+            if bars is None:
+                continue
             if not bars and hm < CUTOFF:
                 continue
             st, why, brk, price = evaluate(it, bars, now)
@@ -228,7 +248,8 @@ def _loop():
             tick()
         except Exception as e:
             log.warning("plan loop: %s", e)
-        time.sleep(POLL)
+        n = _now()
+        time.sleep(POLL_FAST if ((n.minute % 5 == 0 and n.second < 50) or (n.minute % 5 == 4 and n.second >= 50)) and WATCH_FROM <= (n.hour, n.minute) <= (15, 0) else POLL)
 
 
 # ---------------------------------------------------------------------------------------------------------- pages
