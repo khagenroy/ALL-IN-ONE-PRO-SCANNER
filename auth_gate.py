@@ -228,11 +228,11 @@ def _feed_html(rows):
             if not ln.strip():
                 continue
             dim = ln.startswith(("CONSOL BOX breakouts", "The 5-minute", "PREPARE ONLY", "The page /combo_early", "Candle ", "Buy only"))
-            lines += (f"<div style='font-size:{13 if dim else 15}px;line-height:1.45;margin:4px 0;{'color:#9fb0c0;' if dim else ''}overflow-wrap:anywhere'>{escape(ln)}</div>")
-        out += (f"<div style='display:flex;gap:12px;align-items:flex-start;border:1px solid #2f3a50;border-left:5px solid {col};background:rgba(24,29,39,.92);border-radius:12px;padding:14px 16px;margin:14px 0;box-shadow:0 4px 14px rgba(0,0,0,.4)'>"
+            lines += (f"<div class=agln style='font-size:{13 if dim else 15}px;line-height:1.45;margin:4px 0;{'color:#9fb0c0;' if dim else ''}overflow-wrap:anywhere'>{escape(ln)}</div>")
+        out += (f"<div class=agcard style='display:flex;gap:12px;align-items:flex-start;border:1px solid #2f3a50;border-left:5px solid {col};background:rgba(24,29,39,.92);border-radius:12px;padding:14px 16px;margin:14px 0;box-shadow:0 4px 14px rgba(0,0,0,.4)'>"
                 f"<div style='font-size:24px;line-height:1.1;width:44px;flex:none;text-align:center'>{_feed_icon(r.get('title', ''))}</div>"
                 f"<div style='flex:1;min-width:0'><div style='font-size:12px;color:#8d9bb0'>{escape(_ist(r.get('t', 0)))}</div>"
-                f"<div style='font-size:19px;font-weight:700;margin:2px 0 6px'>{escape(r.get('title', ''))}</div>{lines}</div></div>")
+                f"<div class=agtt style='font-size:19px;font-weight:700;margin:2px 0 6px'>{escape(r.get('title', ''))}</div>{lines}</div></div>")
     return out
 
 
@@ -829,14 +829,20 @@ def add_alerts_page(app):
             d_ = _ist_day(r.get("t", 0))
             if d_ not in days:
                 days.append(d_)
-        if day and day in days:
+        q = (request.args.get("q") or "").strip()[:60]
+        if q:
+            ql = q.lower()
+            hit = [r for r in allr if ql in (str(r.get("title", "")) + " " + str(r.get("msg", ""))).lower()]
+            feed = ("<p><b>Search \"" + escape(q) + "\"</b>: " + str(len(hit)) + " alert(s) in the last " + str(_FEED_DAYS) + " days" + (" (first 300 shown)" if len(hit) > 300 else "") +
+                    " (newest first) &middot; <a href='/alerts" + ("" if sel_t == "all" else "?topic=" + sel_t) + "'>clear search</a></p>" + _feed_html(hit[:300]))
+        elif day and day in days:
             sel = [r for r in allr if _ist_day(r.get("t", 0)) == day][:1500]
             feed = "<p><b>" + escape(day) + "</b>: " + str(len(sel)) + " alerts (newest first) &middot; <a href='/alerts" + ("" if sel_t == "all" else "?topic=" + sel_t) + "'>back to the latest</a></p>" + _feed_html(sel)
         else:
             _today = _ist_day(time.time())
             _tr = [r for r in allr if _ist_day(r.get("t", 0)) == _today]
             feed = _feed_html(_tr[:1500] if len(_tr) >= 100 else allr[:100])          # the main view shows ALL of today's alerts (morning ones too); on a quiet morning it is filled up to 100 with yesterday's
-        chips = " &middot; ".join(f"<a href='/alerts?date={escape(d_)}{_tq}'>{escape(d_)}</a>" for d_ in days[:8])
+        chips = "" if q else " &middot; ".join(f"<a href='/alerts?date={escape(d_)}{_tq}'>{escape(d_)}</a>" for d_ in days[:8])
         if chips:
             feed = f"<p><small>Alerts are kept for {_FEED_DAYS} days. Days: {chips}</small></p>" + feed
         if not tp:
@@ -880,11 +886,16 @@ def add_alerts_page(app):
                "if(SEL==='all'||SEL===t){localStorage.setItem(P+t,String(mx(TS[t])));n=0}tot+=n;"
                "var b=document.querySelector(\"a.agtp[data-t='\"+t+\"'] .agbd\");if(b&&n){b.textContent=n;b.style.display='inline-block'}});"
                "var ba=document.querySelector(\"a.agtp[data-t='all'] .agbd\");if(ba&&tot){ba.textContent=tot;ba.style.display='inline-block'}}catch(e){}})();</script>")
-        _main = ("<h2>Latest alerts" + ("" if sel_t in ("all", "scanner") else " - " + escape(dict(_TOPICS)[sel_t])) + "</h2><p><small>Same alerts as the phone. This page refreshes every minute. "
+        _main = ("<h2>Latest alerts" + ("" if sel_t in ("all", "scanner") else " - " + escape(dict(_TOPICS)[sel_t])) + "</h2>" + ("<form method=get style='display:flex;gap:8px;flex-wrap:nowrap;align-items:stretch;margin:0 0 12px'>" + ("" if sel_t == "all" else "<input type=hidden name=topic value='" + sel_t + "'>") +
+                 "<input id=agq name=q value='" + escape(q) + "' placeholder='Search stock or alert name...' autocomplete=off style='flex:1 1 220px;width:auto!important;margin:0!important;box-sizing:border-box;padding:9px 12px;border-radius:8px;border:1px solid #2f3a50;background:#10161f;color:#e6e9ef;font-size:15px'>"
+                 "<button style='width:auto!important;margin:0!important;flex:0 0 auto;padding:9px 16px;border-radius:8px;border:0;background:#2f6fdc;color:#fff;font-size:15px;cursor:pointer'>Search 7 days</button></form>") + "<p><small>Same alerts as the phone. This page refreshes every minute. "
                  "Alerts are information only, not advice to buy or sell.</small></p>" + feed +
                  "<details style='margin-top:14px'><summary style='cursor:pointer;color:#7db3ff'>Also get them on your phone (optional)</summary>" + ph + "</details>"
                  "<p><a href='/'>Home</a></p>")
-        body = "<meta http-equiv=refresh content=60>" + lay.replace("__MAIN__", _main) + dot
+        _live = ("<script>(function(){var q=document.getElementById('agq');if(!q)return;var srv=" + ("true" if q else "false") + ";function f(){var v=q.value.toLowerCase().trim();document.querySelectorAll('.agcard').forEach(function(c){"
+                 "var t=(c.querySelector('.agtt')||c).textContent.toLowerCase(),tm=v&&t.indexOf(v)>=0,any=false;c.querySelectorAll('.agln').forEach(function(l){var m=!v||tm||l.textContent.toLowerCase().indexOf(v)>=0;l.style.display=m?'':'none';if(m)any=true});"
+                 "c.style.display=(!v||tm||any)?'':'none'})}q.addEventListener('input',f);if(!srv)setInterval(function(){if(!q.value.trim())location.reload()},60000)})();</script>")
+        body = lay.replace("__MAIN__", _main) + dot + _live
         return _page("Alerts", body, wide=1500)
 
 
