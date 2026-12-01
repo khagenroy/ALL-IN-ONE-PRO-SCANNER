@@ -370,7 +370,7 @@ _CSS = (_ART_CSS + "body{font-family:system-ui,Arial,sans-serif;background:" + _
 
 
 def _page(title, body, status=200, wide=False):
-    st = _CSS + (".b{max-width:640px}" if wide else ".b{margin-top:110px}")
+    st = _CSS + (".b{max-width:%dpx}" % (wide if (wide and wide is not True) else 640) if wide else ".b{margin-top:110px}")
     html = f"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><meta name=ag-own content=1><title>{escape(title)}</title><style>{st}{_FOOT_CSS}body{{padding-bottom:76px!important}}</style><div class=b>{body}{_contact_line()}</div>{_FOOT}"
     return Response(html, status=status, mimetype="text/html")
 
@@ -871,7 +871,7 @@ def add_alerts_page(app):
             href = "/alerts" if k == "all" else "/alerts?topic=" + k
             side += (f"<a class=agtp data-t='{k}' href='{href}' style='display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;color:#e6edf3;text-decoration:none;white-space:nowrap;{act}'>"
                      f"<span>{escape(n_)} <small style='color:#8d9bb0'>({_cnt[k]} today)</small></span><b class=agbd style='display:none;background:#e53935;color:#fff;border-radius:10px;padding:1px 8px;font-size:12px'></b></a>")
-        lay = ("<style>.agt{display:flex;gap:16px;align-items:flex-start}.agside{flex:0 0 220px;background:rgba(22,32,48,.92);border:1px solid #2f3a50;border-radius:10px;overflow:hidden;position:sticky;top:50px}"
+        lay = ("<style>.b{width:96vw!important;box-sizing:border-box}@media(max-width:600px){.b{width:100vw!important;padding:12px!important;border-radius:0!important}}.agt{display:flex;gap:16px;align-items:flex-start}.agside{flex:0 0 220px;background:rgba(22,32,48,.92);border:1px solid #2f3a50;border-radius:10px;overflow:hidden;position:sticky;top:50px}"
                ".agmain{flex:1;min-width:0}@media(max-width:760px){.agt{display:block}.agside{display:flex;overflow-x:auto;position:static;margin-bottom:10px}.agside a{flex:0 0 auto}}</style>"
                f"<div class=agt><div class=agside>{side}</div><div class=agmain>__MAIN__</div></div>"
                "<script>(function(){try{var TS=" + json.dumps(_tsmap) + ",SEL=" + json.dumps(sel_t) + ",P='ag-tp-seen-';function mx(a){return a.length?Math.max.apply(null,a):0}"
@@ -885,7 +885,7 @@ def add_alerts_page(app):
                  "<details style='margin-top:14px'><summary style='cursor:pointer;color:#7db3ff'>Also get them on your phone (optional)</summary>" + ph + "</details>"
                  "<p><a href='/'>Home</a></p>")
         body = "<meta http-equiv=refresh content=60>" + lay.replace("__MAIN__", _main) + dot
-        return _page("Alerts", body, wide=True)
+        return _page("Alerts", body, wide=1500)
 
 
 def add_theme(app):
