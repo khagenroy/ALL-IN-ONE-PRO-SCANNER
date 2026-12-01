@@ -1,5 +1,5 @@
 """
-VERSION: v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
+VERSION: v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
 WHY   The swing scan sees a 30m / 60m signal only AFTER the candle closes, then needs 1-3 minutes to scan ~800 stocks, and it sees the break of the signal candle's high only at the NEXT
@@ -42,6 +42,67 @@ import pandas as pd
 import swing_page as sw
 
 log = logging.getLogger("early_follow")
+
+# ---- v21: TELEGRAM COPY of every phone alert. ntfy.sh refuses messages once its free daily quota is used ("HTTP 429 daily message quota reached"). When the Render settings TELEGRAM_BOT_TOKEN and
+#      TELEGRAM_CHAT_ID exist, every ntfy alert that is really sent (not the ones another part of the scanner has switched off) is ALSO sent to Telegram, even when ntfy itself refuses it.
+#      This works for ALL alerts of the scanner service (spurt10 alerts too) because it wraps requests.post once. Nothing is sent when the two settings are missing.
+_tg = {"on": False, "ok": 0, "fail": 0, "at": "-", "code": "-"}
+
+
+def _tg_install():
+    try:
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        if not token or not chat:
+            return
+        import requests as _rq
+        if getattr(_rq.post, "_tg_mirror", False):
+            return
+        _prev = _rq.post
+
+        def _tg_send(title, body):
+            try:
+                text = (title + "\n" + body)[:3900]
+                r = _prev("https://api.telegram.org/bot%s/sendMessage" % token, json={"chat_id": chat, "text": text, "disable_web_page_preview": True}, timeout=10)
+                _tg["at"], _tg["code"] = datetime.now(IST).strftime("%H:%M:%S"), r.status_code
+                if 200 <= r.status_code < 300:
+                    _tg["ok"] += 1
+                else:
+                    _tg["fail"] += 1
+                    log.warning("telegram copy refused: HTTP %s %s", r.status_code, (r.text or "")[:120])
+            except Exception as e:
+                _tg["fail"] += 1
+                _tg["at"], _tg["code"] = datetime.now(IST).strftime("%H:%M:%S"), "error"
+                log.warning("telegram copy failed: %s", e)
+
+        def _post(url, *a, **kw):
+            resp = _prev(url, *a, **kw)
+            try:
+                if isinstance(url, str) and "ntfy.sh/" in url and "switched off" not in str(getattr(resp, "text", "")):
+                    title = str((kw.get("headers") or {}).get("Title", ""))
+                    body = kw.get("data", a[0] if a else "")
+                    if isinstance(body, (bytes, bytearray)):
+                        body = bytes(body).decode("utf-8", "replace")
+                    threading.Thread(target=_tg_send, args=(title, str(body or "")), daemon=True, name="telegram-copy").start()
+            except Exception:
+                pass
+            return resp
+        _post._tg_mirror = True
+        _rq.post = _post
+        _tg["on"] = True
+        log.info("telegram copy of the phone alerts is ON")
+    except Exception as e:
+        log.warning("telegram copy could not start: %s", e)
+
+
+_tg_install()
+
+
+def _tg_line():
+    if not _tg["on"]:
+        return "<p style='color:#9fb0c0'>Telegram copy of the alerts: not set up (the Render settings TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are missing).</p>"
+    return "<p style='color:#9fb0c0'>Telegram copy of the alerts: %d sent OK, %d FAILED; last %s HTTP %s.</p>" % (_tg["ok"], _tg["fail"], _tg["at"], _tg["code"])
+
 IST = timezone(timedelta(hours=5, minutes=30))
 
 ON = True
@@ -815,10 +876,10 @@ def _csend(it):
                     code, txt = resp.status_code, (resp.text or "")[:80]
                 except Exception as e:
                     code, txt = 0, "error: %s" % e
-                if 200 <= code < 300:
+                if 200 <= code < 300 or code == 429:       # v20: a 429 (daily quota) is not retried
                     break
             _ntfy.update(at=_now().strftime("%H:%M:%S"), code=code, who=it.get("symbol", ""), txt=txt)
-            if 200 <= code < 300:
+            if 200 <= code < 300 and "switched off" not in str(txt).lower():     # v21: a 200 with "alert switched off" is NOT a delivered alert
                 _ntfy["ok"] += 1
             else:
                 _ntfy["fail"] += 1
@@ -828,6 +889,48 @@ def _csend(it):
             _ntfy.update(at=_now().strftime("%H:%M:%S"), code=-1, who=it.get("symbol", ""), txt="code error: %s" % e)
             log.warning("combo early: phone alert code failed for %s: %s", it.get("symbol"), e)
     threading.Thread(target=_go, daemon=True, name="combo-ntfy").start()
+
+
+def _csend_batch(items):
+    """v20: ONE phone message for all the EARLY STRONG BUYs found in one look (ntfy.sh allows only a limited number of messages per day, and one message per stock used it up by 09:57)."""
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic or not items:
+        return
+
+    def _go():
+        try:
+            import requests
+            lines = []
+            for it in items[:25]:
+                lines.append("%s  Rs %.2f  %sx | Entry %.2f | SL %.2f (%.1f%%) | Qty %d | T1 %.2f / T2 %.2f / T3 %.2f" % (
+                    it["symbol"], it["price"], it["vx"], it["entry"], it["sl"], it["risk_pct"], it["qty"], it["t1"], it["t2"], it["t3"]))
+            if len(items) > 25:
+                lines.append("... and %d more - see the page /combo_early" % (len(items) - 25))
+            title = "EARLY STRONG BUY (%d)" % len(items)
+            body = "\n".join(lines) + "\nCONSOL BOX breakouts, candle still forming. The page /combo_early shows CONFIRMED / FADED after the close."
+            code, txt = 0, ""
+            for _wait in (0, 6, 25):
+                if _wait:
+                    time.sleep(_wait)
+                try:
+                    resp = requests.post("https://ntfy.sh/" + topic, data=body.encode("utf-8"), timeout=10,
+                                         headers={"Title": title, "Priority": "high", "Tags": "zap,chart_with_upwards_trend"})
+                    code, txt = resp.status_code, (resp.text or "")[:80]
+                except Exception as e:
+                    code, txt = 0, "error: %s" % e
+                if 200 <= code < 300 or code == 429:       # a 429 (daily quota) does not get better in 30 seconds
+                    break
+            _ntfy.update(at=_now().strftime("%H:%M:%S"), code=code, who="%d strong buys" % len(items), txt=txt)
+            if 200 <= code < 300 and "switched off" not in str(txt).lower():     # v21: a 200 with "alert switched off" is NOT a delivered alert
+                _ntfy["ok"] += 1
+            else:
+                _ntfy["fail"] += 1
+                log.warning("combo early: ntfy FAILED for the strong buy batch: HTTP %s %s", code, txt)
+        except Exception as e:
+            _ntfy["fail"] += 1
+            _ntfy.update(at=_now().strftime("%H:%M:%S"), code=-1, who="strong buys", txt="code error: %s" % e)
+            log.warning("combo early: strong buy batch alert failed: %s", e)
+    threading.Thread(target=_go, daemon=True, name="combo-ntfy-batch").start()
 
 
 # ---- STRONG BUYs of the last session, stored after the close, so the next morning ONLY the spurt part has to be watched for those stocks
@@ -1027,7 +1130,7 @@ def _mk_item(kind, sym, sid, slot, now, r, d, iid):
             "note": "candle still forming", "updated": now.strftime("%H:%M:%S")}
 
 
-def combo_tick(now=None, fetch=None, candidates=None, send_fn=None):
+def combo_tick(now=None, fetch=None, candidates=None, send_fn=None, batch_fn=None):
     """One look: (1) judge the FORMING 5-minute candle of every candidate -> EARLY STRONG BUY / EARLY COMBO BUY alert; (2) re-judge the closed candle of every EARLY item -> CONFIRMED / FADED.
     Returns the number of changes. Never raises."""
     try:
@@ -1036,6 +1139,8 @@ def combo_tick(now=None, fetch=None, candidates=None, send_fn=None):
             return 0
         fetch = fetch or _cfetch
         send_fn = send_fn or _csend
+        batch_fn = batch_fn or _csend_batch
+        strong_batch = []
         mins = now.hour * 60 + now.minute
         day = now.strftime("%Y-%m-%d")
         slot = _slot_start(now)
@@ -1123,7 +1228,12 @@ def combo_tick(now=None, fetch=None, candidates=None, send_fn=None):
                     items.append(it)
                 changed += 1
                 log.info("combo early: %s EARLY %s BUY", sym, kind)
-                send_fn(it)
+                if kind == "STRONG":
+                    strong_batch.append(it)                           # v20: one phone message per look for all the STRONG BUYs
+                else:
+                    send_fn(it)
+        if strong_batch:
+            batch_fn(strong_batch)
         return changed
     except Exception as e:
         log.warning("combo early tick failed: %s", e)
@@ -1520,6 +1630,22 @@ def _tv(sym):
     return "<a href='%s' target='_blank' rel='noopener' style='color:#8ab4f8'>%s</a>" % (html.escape(u, quote=True), html.escape(str(sym)))
 
 
+def _carry_parts():
+    """v22: (status paragraphs, carried-over list) - the list now has its own page /combo_carry."""
+    d0, info = carry_load("9999-99-99")          # v15: ALWAYS the newest stored scan, whichever day is clicked (before, a clicked past day showed none)
+    cr = ""
+    if info:
+        cr = "".join("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (_tv(x["symbol"]), x["strong_time"], x["ago_end"], x["valid_candles"], x["close"]) for x in info["items"])
+    carry_html = ("<h3 id='carry'>STRONG BUYs carried over from %s (%s stocks scanned %s, %d still valid)</h3>%s" % (
+        d0, info["stocks"], info["scanned_at"], len(info["items"]), ("<table><tr><th>Stock</th><th>Strong Buy candle</th><th>Candles before the close</th><th>Valid for this many candles of the next session</th>"
+                                                                      "<th>Close</th></tr>" + cr + "</table>") if cr else "<p>None.</p>")) if info else "<h3 id='carry'>No carried-over STRONG BUY scan stored yet.</h3>"
+    listing = carry_html
+    carry_html = ("<p style='color:#9fb0c0'>Scan status: %s. <a href='/combo_carry_run' target='_blank' rel='noopener'>Run the scan now</a> (about the last session's candles; takes a few minutes). Done automatically after %02d:%02d on every trading day. Last look: %s, %d candidate(s), %d downloaded. First volume candle look: %s, %d candidate(s), %d downloaded, %d alert(s) today. Phone alerts since the last restart: %d sent OK, %d FAILED; last: %s HTTP %s %s %s.</p>" % (
+        html.escape(_carry["msg"] or "idle") + ((" %d / %d" % (_carry["done"], _carry["total"])) if _carry["running"] else ""), CARRY_FROM[0], CARRY_FROM[1], _look["at"], _look["cands"], _look["done"], _fvstat["at"], _fvstat["cands"], _fvstat["done"], _fvstat["alerts"], _ntfy["ok"], _ntfy["fail"], _ntfy["at"], _ntfy["code"], html.escape(str(_ntfy["who"])), html.escape(str(_ntfy["txt"])))) + carry_html
+    carry_html = _tg_line() + carry_html
+    return carry_html[:len(carry_html) - len(listing)], listing
+
+
 def combo_html(day=None):
     a = _cread()
     days = sorted(a)
@@ -1532,23 +1658,25 @@ def combo_html(day=None):
                                                     x.get("price", "-"), x["entry"], x["sl"], x["risk_pct"], x.get("qty", "-"), x["t1"], x["t2"], x["t3"], x["vx"], x.get("close") or "-", html.escape(x.get("note", "") + ((" | bridge: " + x["fwd"] + " " + x.get("fwd_note", "")) if x.get("fwd") else "")))
         for x in reversed(a.get(show, [])))
     chips = " ".join("<a href='?date=%s' style='color:#8ab4f8'>%s</a>" % (d, d) for d in days[-10:])
-    d0, info = carry_load("9999-99-99")          # v15: ALWAYS the newest stored scan, whichever day is clicked (before, a clicked past day showed none)
-    cr = ""
-    if info:
-        cr = "".join("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (_tv(x["symbol"]), x["strong_time"], x["ago_end"], x["valid_candles"], x["close"]) for x in info["items"])
-    carry_html = ("<h3 id='carry'>STRONG BUYs carried over from %s (%s stocks scanned %s, %d still valid)</h3>%s" % (
-        d0, info["stocks"], info["scanned_at"], len(info["items"]), ("<table><tr><th>Stock</th><th>Strong Buy candle</th><th>Candles before the close</th><th>Valid for this many candles of the next session</th>"
-                                                                      "<th>Close</th></tr>" + cr + "</table>") if cr else "<p>None.</p>")) if info else "<h3 id='carry'>No carried-over STRONG BUY scan stored yet.</h3>"
-    carry_html += "<p style='color:#9fb0c0'>Scan status: %s. <a href='/combo_carry_run' target='_blank' rel='noopener'>Run the scan now</a> (about the last session's candles; takes a few minutes). Done automatically after %02d:%02d on every trading day. Last look: %s, %d candidate(s), %d downloaded. First volume candle look: %s, %d candidate(s), %d downloaded, %d alert(s) today. Phone alerts since the last restart: %d sent OK, %d FAILED; last: %s HTTP %s %s %s.</p>" % (
-        html.escape(_carry["msg"] or "idle") + ((" %d / %d" % (_carry["done"], _carry["total"])) if _carry["running"] else ""), CARRY_FROM[0], CARRY_FROM[1], _look["at"], _look["cands"], _look["done"], _fvstat["at"], _fvstat["cands"], _fvstat["done"], _fvstat["alerts"], _ntfy["ok"], _ntfy["fail"], _ntfy["at"], _ntfy["code"], html.escape(str(_ntfy["who"])), html.escape(str(_ntfy["txt"])))
+    carry_html, _listing = _carry_parts()
     return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='20'><title>Early combo buy</title>%s</head><body>"
-            "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>early_follow v18 &middot; <a href='#carry' style='color:#8ab4f8'>Carried-over STRONG BUY list</a> &middot; SPURT COMBO: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
+            "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>early_follow v22 &middot; <a href='/combo_carry' target='_blank' rel='noopener' style='color:#8ab4f8'>Carried-over STRONG BUY list (own page)</a> &middot; SPURT COMBO: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
             "Alert comes while the 5-minute candle is STILL FORMING; after it closes the row becomes CONFIRMED or FADED. Looked at: ALL stocks through the quick price/volume screen, plus the carried-over STRONG BUYs and today's early spurt list. "
             "Alert only, no order. Now %s IST. <a href='/combo_early.csv' target='_blank' rel='noopener'>CSV (all days)</a> &middot; <a href='/early_follow' target='_blank' rel='noopener'>Early follow</a></p>"
             "<p>Days: %s</p>%s%s</body></html>") % (_CSS, show, COMBO_SEQ_N, _now().strftime("%H:%M:%S"), chips or "-", carry_html,
                                                     ("<table><tr><th>Candle</th><th>Alert</th><th>Stock</th><th>Alert type</th><th>Status</th><th>Signal</th><th>Price at alert</th><th>Entry (high)</th><th>SL</th>"
                                                      "<th>Risk</th><th>Qty (risk Rs 2000)</th><th>T1 / T2 / T3</th><th>Volume x</th><th>Candle close</th><th>Note</th></tr>" + rows + "</table>") if rows else "<p>No early combo alert on this day.</p>")
 
+
+
+def combo_carry_html():
+    """v22: the carried-over STRONG BUY list on its own page (it is 300+ rows, so today's signals on /combo_early were far below it)."""
+    status, listing = _carry_parts()
+    return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='60'><title>Carried-over STRONG BUY</title>%s</head><body>"
+            "<h2>CARRIED-OVER STRONG BUY LIST</h2><p style='color:#9fb0c0'>early_follow v22 &middot; Stocks that ended the last session with a STRONG BUY (box breakout) that is still inside its %d-candle window; "
+            "the scanner watches ONLY the spurt part for them in the morning. Now %s IST. <a href='/combo_early' target='_blank' rel='noopener' style='color:#8ab4f8'>Today's signals</a> &middot; "
+            "<a href='/combo_early.csv' target='_blank' rel='noopener' style='color:#8ab4f8'>CSV (all days)</a></p>%s%s</body></html>") % (
+        _CSS, COMBO_SEQ_N, _now().strftime("%H:%M:%S"), status, listing)
 
 
 def register(app, admin_check=None):
@@ -1585,8 +1713,16 @@ def register(app, admin_check=None):
     def _crun():
         if not _carry["running"]:
             threading.Thread(target=carry_scan, daemon=True, name="combo-carry").start()
-        return "<meta http-equiv='refresh' content='2;url=/combo_early'><p>STRONG BUY scan started (or already running). Going back to the page...</p>"
+        return "<meta http-equiv='refresh' content='2;url=/combo_carry'><p>STRONG BUY scan started (or already running). Going back to the page...</p>"
 
+    def _ccarry():
+        try:
+            return combo_carry_html()
+        except Exception:
+            log.exception("/combo_carry failed")
+            return "<p>Carried-over list failed - see the logs.</p>", 500
+
+    app.add_url_rule("/combo_carry", "combo_carry_page", _ccarry, methods=["GET"])
     app.add_url_rule("/combo_early", "combo_early_page", _cpage, methods=["GET"])
     app.add_url_rule("/combo_early.csv", "combo_early_csv", _ccsv, methods=["GET"])
     app.add_url_rule("/combo_carry_run", "combo_carry_run", _crun, methods=["GET"])

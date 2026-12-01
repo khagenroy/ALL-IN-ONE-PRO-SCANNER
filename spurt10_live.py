@@ -1,4 +1,4 @@
-# VERSION: spurt10_live v2.1 (28 Nov 2026) = previous file + ALERT REGISTER (every phone alert logged to results/alert_register.csv, page /alerts, download /alert_register.csv). Nothing else changed.
+# VERSION: spurt10_live v2.2 (1 Dec 2026) = v2.1 + the ONLY-3 phone-alert filter no longer blocks the FIRST VOLUME CANDLE BUY and EARLY COMBO BUY alerts of early_follow.py (their titles were not on the allowed list, so the filter returned a fake 'alert switched off' answer and the phone alert was never sent). Nothing else changed. v2.1 (28 Nov 2026) = previous file + ALERT REGISTER (every phone alert logged to results/alert_register.csv, page /alerts, download /alert_register.csv). Nothing else changed.
 """
 VOLUME SPURT 10-MIN SCANNER  (page: /spurt10   csv: /spurt10.csv)
 
@@ -53,7 +53,7 @@ import live_scanner as ls
 # Every other phone alert of this scanner (zone, rejection, engulfing, room, ORB, gap, news, offers, SELL, reminder ...) is blocked here, in one place.
 # The pages and tables keep working. Set ONLY3_ALERTS = False to bring all the other alerts back.
 ONLY3_ALERTS = True
-_ONLY3_OK = ("EARLY volume spurt", "Volume spurt >=", "EARLY: ", "VOLUME SPURTS IN A ROW", "EARLY FOLLOW - buy order sent", "STRONG BUY", "STRONG SELL")   # the last one is the order confirmation of the early follow, not a scanner alert
+_ONLY3_OK = ("EARLY volume spurt", "Volume spurt >=", "EARLY: ", "VOLUME SPURTS IN A ROW", "EARLY FOLLOW - buy order sent", "STRONG BUY", "STRONG SELL", "FIRST VOLUME CANDLE BUY", "EARLY COMBO BUY")   # the last one is the order confirmation of the early follow, not a scanner alert
 if ONLY3_ALERTS:
     try:
         import requests as _rq_only3
@@ -97,7 +97,7 @@ if ALERT_REGISTER:
         def _reg_type(title):
             t = title.lower()
             for key, name in (("early volume spurt", "EARLY SPURT"), ("volume spurt >=", "SPURT >= x"), ("volume spurts in a row", "SPURTS IN A ROW"),
-                              ("early follow", "EARLY FOLLOW ORDER"), ("strong buy", "EARLY STRONG BUY"), ("strong sell", "EARLY STRONG SELL"), ("early: ", "SPURTS IN A ROW (early)")):
+                              ("early follow", "EARLY FOLLOW ORDER"), ("first volume candle", "FIRST VOLUME CANDLE BUY"), ("early combo buy", "EARLY COMBO BUY"), ("strong buy", "EARLY STRONG BUY"), ("strong sell", "EARLY STRONG SELL"), ("early: ", "SPURTS IN A ROW (early)")):
                 if key in t:
                     return name
             return "OTHER"
