@@ -1,5 +1,5 @@
 """
-VERSION: v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
+VERSION: v31 (1 Dec 2026, missed signals whose price has already reached T1 or touched the SL are left out). v30 (1 Dec 2026, ALERT RELAY: POST /alert_relay lets the Dhan bridge and the F&O scanner send their alerts through the scanner's own routes (/alerts page, Telegram, own phone push), tagged [BRIDGE] / [F&O]). v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
 VERSION: v26 (1 Dec 2026, MISSED SIGNALS: the scan after 15:45 (and the morning catch-up) now also checks every stock's FIRST VOLUME CANDLE of the day and every COMBO BUY with the same rules as the live alerts and adds the ones the live look missed to the records / CSV with status LATE (no alert, no bridge order) - only those whose price at the candle close was within +/-0.5% of the entry; the CSV follow-up columns are filled for them as for the others) = v25 (1 Dec 2026, the page /alerts_phone starts like the other pages (<html><head><meta viewport>, no doctype / charset meta) because the scanner's top bar was shown as text on it) = v24 (1 Dec 2026, OWN phone alerts (web push): page /alerts_phone, every ntfy alert is also pushed to the registered Android phones; keys on the persistent disk; needs pywebpush in requirements.txt) = v23 (1 Dec 2026, new phone heads-up 'EARLY: FIRST VOLUME CANDLE FORMING' while the 5-minute candle is still forming (volume already >= 10x, green, closing near its high, above the SMAs): PREPARE ONLY, the buy stays the 'FIRST VOLUME CANDLE BUY' after the close) = v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
@@ -94,6 +94,41 @@ def _tg_install():
         log.info("telegram copy of the phone alerts is ON")
     except Exception as e:
         log.warning("telegram copy could not start: %s", e)
+
+
+RELAY_KEY = "e771965dfc56a2138f13293b927b3753b0260a5b"            # v30: shared secret of the alert relay (the same text sits in the bridge and F&O files; the page /alert_relay accepts only posts that carry it)
+
+
+def _tg_push(title, body):
+    """v30: sends one message to Telegram directly (for alerts that come through the relay). Never raises."""
+    try:
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        if not token or not chat:
+            return
+        import requests as _rq
+        r = _rq.post("https://api.telegram.org/bot%s/sendMessage" % token, json={"chat_id": chat, "text": (title + "\n" + body)[:3900], "disable_web_page_preview": True}, timeout=10)
+        _tg["at"], _tg["code"] = datetime.now(IST).strftime("%H:%M:%S"), r.status_code
+        _tg["ok" if 200 <= r.status_code < 300 else "fail"] += 1
+    except Exception as e:
+        log.warning("relay: telegram failed: %s", e)
+
+
+def relay_alert(source, title, body, prio="high"):
+    """v30: an alert of ANOTHER service (bridge, F&O scanner): the same routes as the scanner's own alerts - /alerts page, Telegram, own phone push - tagged with the source. Not ntfy. Never raises."""
+    try:
+        src = "".join(ch for ch in str(source or "OTHER").upper() if ch.isalnum() or ch in " &_-")[:12] or "OTHER"
+        t = "[%s] %s" % (src, str(title or "Alert")[:140])
+        b = str(body or "")[:1500]
+        try:
+            import auth_gate
+            auth_gate._feed_add(t, b, prio)
+        except Exception as e:
+            log.warning("relay: alerts page failed: %s", e)
+        threading.Thread(target=_tg_push, args=(t, b), daemon=True, name="relay-telegram").start()
+        threading.Thread(target=_wp_send, args=(t, b), daemon=True, name="relay-push").start()
+    except Exception as e:
+        log.warning("relay failed: %s", e)
 
 
 _tg_install()
@@ -1123,6 +1158,17 @@ def carry_load(before_day):
 LATE_NEAR_R = 0.5                      # v28: a missed signal is kept in the records only if the price when its candle closed was within +/- this many R of the entry (R = entry - SL, the risk of the signal)
 
 
+def _late_done(d, slot, ent, sl):
+    """v31: True when, after the signal candle, the price has already reached T1 (entry + 1R) or touched the SL - such a missed signal is no use any more and is left out."""
+    try:
+        after = d[d.index > pd.Timestamp(slot)]
+        if len(after) == 0:
+            return False
+        return bool(after["high"].max() >= ent + (ent - sl) or after["low"].min() <= sl)
+    except Exception:
+        return False
+
+
 def late_signals(d, sym, sid):
     """v26: signals of the LAST session in the 5-minute candles d that the live look may have missed: the FIRST VOLUME CANDLE of the day and every COMBO BUY (same rules as the live alerts, same functions).
     Only those whose price at the candle close was within LATE_NEAR_R x R of the entry. Returns (session day, [items with status LATE]). Never raises."""
@@ -1134,7 +1180,7 @@ def late_signals(d, sym, sid):
         end_of_day = pd.Timestamp(day + " 23:59:00")
         near = lambda px, ent, sl: ent > sl and abs(px - ent) <= LATE_NEAR_R * (ent - sl)
         r = fv_eval(d, day, end_of_day, max_age=10 ** 9)
-        if r and near(r["close"], r["high"], r["low"]):
+        if r and near(r["close"], r["high"], r["low"]) and not _late_done(d, r["slot"], r["high"], r["low"]):
             risk = r["high"] - r["low"]
             ent, sl = round(r["high"], 2), round(r["low"], 2)
             qty = int(COMBO_RISK_RS // risk) if risk > 0 else 0
@@ -1145,7 +1191,7 @@ def late_signals(d, sym, sid):
                             "note": "found after the close, NO alert was sent (missed live); close at %.0f%% of its range" % r["pos"], "updated": "-", "fwd": "-"})
         cr = combo_eval(d)
         for hh in (cr or {}).get("hits", []):
-            if hh["slot"].strftime("%Y-%m-%d") != day or not near(hh["close"], hh["entry"], hh["sl"]):
+            if hh["slot"].strftime("%Y-%m-%d") != day or not near(hh["close"], hh["entry"], hh["sl"]) or _late_done(d, hh["slot"], hh["entry"], hh["sl"]):
                 continue
             risk = hh["entry"] - hh["sl"]
             ent, sl = round(hh["entry"], 2), round(hh["sl"], 2)
@@ -2156,6 +2202,18 @@ def register(app, admin_check=None):
             log.exception("/combo_carry failed")
             return "<p>Carried-over list failed - see the logs.</p>", 500
 
+    def _relay():
+        try:
+            import hmac
+            j = request.get_json(force=True, silent=True) or {}
+            if not hmac.compare_digest(str(j.get("key", "")), RELAY_KEY):
+                return "no", 403
+            relay_alert(j.get("source"), j.get("title"), j.get("body"), j.get("prio") or "high")
+            return "ok", 200
+        except Exception:
+            log.exception("/alert_relay failed")
+            return "error", 500
+
     def _wpage():
         try:
             return wp_page_html()
@@ -2184,6 +2242,7 @@ def register(app, admin_check=None):
 
     app.add_url_rule("/alerts_phone", "alerts_phone_page", _wpage, methods=["GET"])
     app.add_url_rule("/alerts_phone_sw.js", "alerts_phone_sw", _wpsw, methods=["GET"])
+    app.add_url_rule("/alert_relay", "alert_relay", _relay, methods=["POST"])
     app.add_url_rule("/alerts_phone_sub", "alerts_phone_sub", _wpsub, methods=["POST"])
     app.add_url_rule("/alerts_phone_test", "alerts_phone_test", _wptest, methods=["POST"])
     app.add_url_rule("/combo_carry", "combo_carry_page", _ccarry, methods=["GET"])
