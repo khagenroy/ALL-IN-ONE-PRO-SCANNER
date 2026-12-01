@@ -1,5 +1,5 @@
 """
-VERSION: v36 (1 Dec 2026, the table header row stays visible (sticky, below the top bar) while scrolling on /combo_early, /combo_missed, /combo_carry and /early_follow). v35 (1 Dec 2026, the titles of the 5-minute alerts now say so: FIRST VOLUME CANDLE BUY (5-min), EARLY COMBO BUY (5-min), EARLY STRONG BUY (5-min) / 5-MIN, first volume candle forming (5-min)). v34 (1 Dec 2026, the FIRST VOLUME CANDLE look is separate from the 10-minute spurt list again: it uses 5-minute candles only and does not look at the early spurt list first). v33 (1 Dec 2026, FIRST VOLUME CANDLE alerts came up to 10 minutes late: a stock was looked at only ONCE per 5-minute candle, also when Dhan had no data for it yet, and the list was only the top 60 by turnover. Now: stocks on the early spurt list are looked at first, the turnover list is 120 before 09:40, and a stock without today's data is looked at again on the next look). v32 (1 Dec 2026, the MISSED signals have their own page /combo_missed (+ /combo_missed.csv); they no longer appear in the /combo_early list or its CSV). v31 (1 Dec 2026, missed signals whose price has already reached T1 or touched the SL are left out). v30 (1 Dec 2026, ALERT RELAY: POST /alert_relay lets the Dhan bridge and the F&O scanner send their alerts through the scanner's own routes (/alerts page, Telegram, own phone push), tagged [BRIDGE] / [F&O]). v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
+VERSION: v40 (1 Dec 2026, the frozen /combo_plan is loaded into the existing order WATCHER (plan_page): next trading day it follows the stocks on closed 5-minute candles and sends the order to the bridge when the entry breaks (same checks as /plan; planned flag; bridge rules + scanner-auto switch apply). Max 12 stocks, strongest first. A hand-typed /plan is never replaced). v39 (1 Dec 2026, /combo_plan is FROZEN: the plan is made once after 16:15 (after the carry scan) and shown unchanged until the next trading day's freeze; /combo_plan?live=1 = live view, ?refreeze=1 = make it again now). v38 (1 Dec 2026, /combo_plan also lists the day's missed signals (LATE) and the carried-over STRONG BUY list). v37 (1 Dec 2026, new page /combo_plan: the PLAN of the CONFIRMED signals (first volume candle, combo buy, strong buy) for the next trading day, strongest first; read-only, no order). v36 (1 Dec 2026, the table header row stays visible (sticky, below the top bar) while scrolling on /combo_early, /combo_missed, /combo_carry and /early_follow). v35 (1 Dec 2026, the titles of the 5-minute alerts now say so: FIRST VOLUME CANDLE BUY (5-min), EARLY COMBO BUY (5-min), EARLY STRONG BUY (5-min) / 5-MIN, first volume candle forming (5-min)). v34 (1 Dec 2026, the FIRST VOLUME CANDLE look is separate from the 10-minute spurt list again: it uses 5-minute candles only and does not look at the early spurt list first). v33 (1 Dec 2026, FIRST VOLUME CANDLE alerts came up to 10 minutes late: a stock was looked at only ONCE per 5-minute candle, also when Dhan had no data for it yet, and the list was only the top 60 by turnover. Now: stocks on the early spurt list are looked at first, the turnover list is 120 before 09:40, and a stock without today's data is looked at again on the next look). v32 (1 Dec 2026, the MISSED signals have their own page /combo_missed (+ /combo_missed.csv); they no longer appear in the /combo_early list or its CSV). v31 (1 Dec 2026, missed signals whose price has already reached T1 or touched the SL are left out). v30 (1 Dec 2026, ALERT RELAY: POST /alert_relay lets the Dhan bridge and the F&O scanner send their alerts through the scanner's own routes (/alerts page, Telegram, own phone push), tagged [BRIDGE] / [F&O]). v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
 VERSION: v26 (1 Dec 2026, MISSED SIGNALS: the scan after 15:45 (and the morning catch-up) now also checks every stock's FIRST VOLUME CANDLE of the day and every COMBO BUY with the same rules as the live alerts and adds the ones the live look missed to the records / CSV with status LATE (no alert, no bridge order) - only those whose price at the candle close was within +/-0.5% of the entry; the CSV follow-up columns are filled for them as for the others) = v25 (1 Dec 2026, the page /alerts_phone starts like the other pages (<html><head><meta viewport>, no doctype / charset meta) because the scanner's top bar was shown as text on it) = v24 (1 Dec 2026, OWN phone alerts (web push): page /alerts_phone, every ntfy alert is also pushed to the registered Android phones; keys on the persistent disk; needs pywebpush in requirements.txt) = v23 (1 Dec 2026, new phone heads-up 'EARLY: FIRST VOLUME CANDLE FORMING' while the 5-minute candle is still forming (volume already >= 10x, green, closing near its high, above the SMAs): PREPARE ONLY, the buy stays the 'FIRST VOLUME CANDLE BUY' after the close) = v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
@@ -811,6 +811,10 @@ def _loop():
                 combo_tick()
                 fv_tick()
                 late_tick()
+                try:
+                    plan_freeze()
+                except Exception as e2:
+                    log.warning("plan freeze: %s", e2)
                 fw_tick()
                 fu_tick()
         except Exception as e:
@@ -2159,7 +2163,7 @@ def combo_html(day=None, late=False):
     return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='20'><title>Early combo buy</title>%s</head><body>"
             "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>early_follow v26 &middot; <a href='/combo_carry' target='_blank' rel='noopener' style='color:#8ab4f8'>Carried-over STRONG BUY list (own page)</a> &middot; SPURT COMBO: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
             "Alert comes while the 5-minute candle is STILL FORMING; after it closes the row becomes CONFIRMED or FADED. Looked at: ALL stocks through the quick price/volume screen, plus the carried-over STRONG BUYs and today's early spurt list. "
-            "Alert only, no order. Now %s IST. <a href='/combo_early.csv' target='_blank' rel='noopener'>CSV (all days)</a> &middot; <a href='/early_follow' target='_blank' rel='noopener'>Early follow</a> &middot; <a href='/combo_missed' target='_blank' rel='noopener' style='color:#c9a0ff'>Missed signals (own page)</a></p>"
+            "Alert only, no order. Now %s IST. <a href='/combo_early.csv' target='_blank' rel='noopener'>CSV (all days)</a> &middot; <a href='/early_follow' target='_blank' rel='noopener'>Early follow</a> &middot; <a href='/combo_plan' target='_blank' rel='noopener'>Plan of confirmed signals</a> &middot; <a href='/combo_missed' target='_blank' rel='noopener' style='color:#c9a0ff'>Missed signals (own page)</a></p>"
             "<p>Days: %s</p>%s%s</body></html>") % (_CSS, show, COMBO_SEQ_N, _now().strftime("%H:%M:%S"), chips or "-", carry_html,
                                                     ("<div class=tw><table><tr><th>Candle</th><th>Alert</th><th>Stock</th><th>Alert type</th><th>Status</th><th>Signal</th><th>Price at alert</th><th>Entry (high)</th><th>SL</th>"
                                                      "<th>Risk</th><th>Qty (risk Rs 2000)</th><th>T1 / T2 / T3</th><th>Volume x</th><th>Candle close</th><th>Note</th></tr>" + rows + "</table></div>") if rows else "<p>No early combo alert on this day.</p>")
@@ -2174,6 +2178,157 @@ def combo_carry_html():
             "the scanner watches ONLY the spurt part for them in the morning. Now %s IST. <a href='/combo_early' target='_blank' rel='noopener' style='color:#8ab4f8'>Today's signals</a> &middot; "
             "<a href='/combo_early.csv' target='_blank' rel='noopener' style='color:#8ab4f8'>CSV (all days)</a></p>%s%s</body></html>") % (
         _CSS, COMBO_SEQ_N, _now().strftime("%H:%M:%S"), status, listing)
+
+
+def combo_plan_html(day=None, _raw=False):
+    """v37: NEXT-DAY PLAN of the confirmed signals (FIRST VOLUME CANDLE after the candle closed, EARLY COMBO BUY and EARLY STRONG BUY with status CONFIRMED). Read-only: no order is sent from this page."""
+    a = _cread()
+    days = [d for d in sorted(a) if any(_plan_ok(x) for x in a[d])]
+    show = day or (days[-1] if days else _now().strftime("%Y-%m-%d"))
+    best = {}
+    for x in a.get(show, []):
+        if not _plan_ok(x):
+            continue
+        k = (x["symbol"], x.get("kind"))
+        try:
+            v = float(x.get("vx") or 0)
+        except Exception:
+            v = 0.0
+        if k not in best or v > best[k][0]:
+            best[k] = (v, x)
+    items = sorted((b[1] for b in best.values()), key=lambda x: -float(x.get("vx") or 0))
+    nm = {"FIRSTVOL": "FIRST VOLUME CANDLE", "STRONG": "STRONG BUY", "COMBO": "COMBO BUY"}
+    rows = "".join(
+        "<tr><td>%d</td><td><b>%s</b></td><td>%s</td><td>%s</td><td><b>%s</b></td><td>%s</td><td>%s%%</td><td>%s</td><td>%s / %s / %s</td><td>%sx</td><td>%s</td></tr>" % (
+            i + 1, _tv(x["symbol"]), nm.get(x.get("kind"), _kname(x)), x["slot"][11:], x["entry"], x["sl"], x["risk_pct"], x.get("qty", "-"),
+            x["t1"], x["t2"], x["t3"], x["vx"], html.escape(x.get("note", "")[:110]))
+        for i, x in enumerate(items))
+    chips = " ".join("<a href='?date=%s' style='color:#8ab4f8'>%s</a>" % (d, d) for d in days[-10:])
+    lb = {}
+    for x in a.get(show, []):
+        if x.get("status") == "LATE":
+            k = (x["symbol"], x.get("kind"))
+            if k not in lb or float(x.get("vx") or 0) > float(lb[k].get("vx") or 0):
+                lb[k] = x
+    litems = sorted(lb.values(), key=lambda x: -float(x.get("vx") or 0))
+    lrows = "".join(
+        "<tr><td>%d</td><td><b>%s</b></td><td>%s</td><td>%s</td><td><b>%s</b></td><td>%s</td><td>%s%%</td><td>%s</td><td>%s / %s / %s</td><td>%sx</td></tr>" % (
+            i + 1, _tv(x["symbol"]), nm.get(x.get("kind"), _kname(x)), x["slot"][11:], x["entry"], x["sl"], x["risk_pct"], x.get("qty", "-"),
+            x["t1"], x["t2"], x["t3"], x["vx"]) for i, x in enumerate(litems))
+    ltbl = ("<h3>Missed signals of the day (no live alert; price near the entry, T1 / SL not touched)</h3><div class=tw><table><tr><th>#</th><th>Stock</th><th>Signal</th><th>Candle</th><th>BUY ABOVE (entry)</th><th>SL</th><th>Risk</th>"
+            "<th>Qty (risk Rs 2000)</th><th>T1 / T2 / T3</th><th>Volume x</th></tr>" + lrows + "</table></div>") if lrows else "<h3>Missed signals of the day</h3><p>None.</p>"
+    d0, cinfo = carry_load("9999-99-99")
+    crows = "".join("<tr><td>%s</td><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (i + 1, _tv(c["symbol"]), c["strong_time"], c["valid_candles"], c["close"])
+                    for i, c in enumerate((cinfo or {}).get("items", [])))
+    ctbl = ("<h3>Carried-over STRONG BUY list (from %s)</h3><p style='color:#9fb0c0'>No entry / SL yet: the stock becomes a COMBO BUY only when a 5x volume spurt comes inside its valid window. Watch these in the morning.</p>"
+            "<div class=tw><table><tr><th>#</th><th>Stock</th><th>Strong Buy candle</th><th>Valid for this many candles</th><th>Close</th></tr>" % d0 + crows + "</table></div>") if crows else "<h3>Carried-over STRONG BUY list</h3><p>None stored.</p>"
+    tbl = ("<h3>Confirmed signals</h3><div class=tw><table><tr><th>#</th><th>Stock</th><th>Signal</th><th>Candle</th><th>BUY ABOVE (entry)</th><th>SL</th><th>Risk</th><th>Qty (risk Rs 2000)</th>"
+           "<th>T1 / T2 / T3</th><th>Volume x</th><th>Note</th></tr>" + rows + "</table></div>") if rows else "<h3>Confirmed signals</h3><p>No confirmed signal on this day.</p>"
+    tbl = tbl + ltbl + ctbl
+    if _raw:
+        return show, tbl, items, litems
+    return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>Plan of confirmed signals</title>%s</head><body>"
+            "<h2>PLAN &mdash; CONFIRMED SIGNALS of %s</h2><p style='color:#9fb0c0'>Confirmed signals (held at the candle close: FIRST VOLUME CANDLE, EARLY COMBO BUY, EARLY STRONG BUY), then the missed signals of the day and the carried-over STRONG BUY list. FADED and still-forming signals are not listed. "
+            "Strongest first (highest volume multiple). Plan for the NEXT trading day: place a stop-entry BUY above the entry price. "
+            "<b>This page places no order.</b> Now %s IST. <a href='/combo_early' target='_blank' rel='noopener'>Today's signals</a> &middot; <a href='/combo_missed' target='_blank' rel='noopener'>Missed signals</a></p>"
+            "<div style='border:1px solid #243040;border-radius:8px;padding:8px 12px;margin:8px 0;color:#cfd8e6'><b>Rules for the day:</b> no order before 09:20 (the first candle must close) &middot; "
+            "if the price touches the SL before it breaks the entry, drop the stock &middot; if the breaking candle closes more than 0.25 R above the entry (R = entry - SL) it has already run, do not chase &middot; "
+            "nothing broke by 14:30 = cancel &middot; pick the top of the list first and take only as many stocks as you can follow.</div>"
+            "<p>Days: %s</p>%s</body></html>") % (_CSS, show, _now().strftime("%H:%M:%S"), chips or "-", tbl)
+
+
+PLAN_SNAP = os.path.join(sw.RESULTS_DIR, "combo_plan_frozen.json")
+PLAN_FREEZE_AT = (16, 15)              # v39: every trading day from this time the plan of the day is FROZEN (stored) and shown unchanged until the next freeze
+
+
+def _plan_snap_read():
+    try:
+        with open(PLAN_SNAP) as f:
+            j = json.load(f)
+        return j if isinstance(j, dict) else {}
+    except Exception:
+        return {}
+
+
+def plan_to_watcher(now, its):
+    """v40: loads the frozen plan into the existing PLAN WATCHER (plan_page): it follows these stocks on closed 5-minute candles the next trading day and sends the order to the bridge (planned flag, 1 share
+    test quantity / bridge sizing and every bridge rule + the bridge's scanner-auto switch apply) only when the entry breaks with the same checks as the manual /plan page. Max plan_page.MAX_ITEMS stocks (strongest first).
+    Returns a text for the page. A plan whose day has already started (any stock no longer WAITING) is never overwritten."""
+    import plan_page as pp
+    day = pp.plan_day(now)
+    cur = pp.load()
+    if cur.get("day") == day and any(i.get("status", "WAITING") != "WAITING" for i in cur.get("items", [])):
+        return "the watcher for %s has already started - not changed" % day
+    if cur.get("day") == day and cur.get("items") and not cur.get("auto"):
+        return "a plan typed by hand on /plan already exists for %s - not replaced" % day
+    uni = {}
+    try:
+        uni = {a: b for a, b in pp.sw._universe()}
+    except Exception:
+        pass
+    out, seen = [], set()
+    for x in its:
+        sym = x["symbol"]
+        try:
+            en, sl = float(x["entry"]), float(x["sl"])
+        except Exception:
+            continue
+        sid = str(x.get("sid") or uni.get(sym) or "")
+        if sym in seen or not sid or sl >= en or en <= 0:
+            continue
+        seen.add(sym)
+        out.append({"id": "%s-A%d" % (sym, len(out)), "symbol": sym, "sid": sid, "side": "BUY", "entry": round(en, 2), "sl": round(sl, 2), "qty": None, "note": "auto from /combo_plan (%s)" % _kname(x),
+                    "signals": "BUY %s %s" % (_kname(x), x.get("status", "")), "status": "WAITING", "reason": "", "brk": "", "updated": ""})
+        if len(out) >= pp.MAX_ITEMS:
+            break
+    with pp._lock:
+        pp._save({"day": day, "items": out, "saved": now.strftime("%Y-%m-%d %H:%M"), "auto": True})
+    return "%d stock(s) loaded into the order watcher for %s: %s" % (len(out), day, ", ".join(i["symbol"] for i in out) or "-")
+
+
+def plan_freeze(now=None, force=False):
+    """v39: stores the plan of the day (confirmed + missed + carried-over) so it does NOT change next morning. Weekdays, after PLAN_FREEZE_AT and the carry scan; once per day (force = by hand)."""
+    now = now or _now()
+    day = now.strftime("%Y-%m-%d")
+    if not force:
+        if now.weekday() >= 5 or (now.hour, now.minute) < PLAN_FREEZE_AT or _plan_snap_read().get("day") == day:
+            return False
+        if _carry["running"] and (now.hour, now.minute) < (16, 45):
+            return False
+    show, tbl, its, lits = combo_plan_html(day, _raw=True)
+    try:
+        auto = plan_to_watcher(now, its + lits)
+    except Exception as e:
+        log.exception("plan_to_watcher failed")
+        auto = "auto-watcher NOT loaded: %s" % e
+    tmp = PLAN_SNAP + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"day": day, "made": now.strftime("%d %b %H:%M"), "show": show, "tbl": tbl, "auto": auto}, f)
+    os.replace(tmp, PLAN_SNAP)
+    return True
+
+
+def plan_frozen_html():
+    """v39: the frozen plan (made after the close, valid for the next trading day). None when nothing is stored yet."""
+    try:
+        plan_freeze()
+    except Exception:
+        log.exception("plan_freeze failed")
+    j = _plan_snap_read()
+    if not j.get("tbl"):
+        return None
+    return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>Plan</title>%s</head><body>"
+            "<h2>PLAN &mdash; FROZEN %s (signals of %s)</h2><p style='color:#9fb0c0'>Made once after the close and NOT changed afterwards: tomorrow you only place the orders. "
+            "A new plan is made after %02d:%02d on the next trading day. <b>Order watcher: %s.</b> Now %s IST. <a href='/combo_plan?live=1'>Live view (changes)</a> &middot; <a href='/combo_plan?refreeze=1'>Make the plan again now</a> &middot; "
+            "<a href='/combo_early' target='_blank' rel='noopener'>Today's signals</a> &middot; <a href='/combo_missed' target='_blank' rel='noopener'>Missed signals</a></p>"
+            "<div style='border:1px solid #243040;border-radius:8px;padding:8px 12px;margin:8px 0;color:#cfd8e6'><b>Rules for the day:</b> no order before 09:20 (the first candle must close) &middot; "
+            "if the price touches the SL before it breaks the entry, drop the stock &middot; if the breaking candle closes more than 0.25 R above the entry (R = entry - SL) it has already run, do not chase &middot; "
+            "nothing broke by 14:30 = cancel. <b>These rules are applied by the order watcher</b> (see above; the same watcher as /plan, results on /plan/today). The bridge takes the order only with its own rules and its scanner-auto switch ON.</div>%s</body></html>") % (
+        _CSS, j.get("made"), j.get("show"), PLAN_FREEZE_AT[0], PLAN_FREEZE_AT[1], html.escape(j.get("auto") or "-"), _now().strftime("%H:%M:%S"), j["tbl"])
+
+
+def _plan_ok(x):
+    return x.get("status") == "CONFIRMED" or (x.get("status") == "SIGNAL" and x.get("kind") == "FIRSTVOL")
 
 
 def register(app, admin_check=None):
@@ -2206,6 +2361,20 @@ def register(app, admin_check=None):
 
     def _ccsv():
         return Response(combo_csv(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=combo_early_all_days_%s.csv" % _now().strftime("%d-%m-%Y")})
+
+    def _plan():
+        try:
+            d = request.args.get("date", "")
+            if request.args.get("refreeze"):
+                plan_freeze(force=True)
+            if not d and not request.args.get("live"):
+                h = plan_frozen_html()
+                if h:
+                    return h
+            return combo_plan_html(d if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else None)
+        except Exception:
+            log.exception("/combo_plan failed")
+            return "<p>Plan page failed - see the logs.</p>", 500
 
     def _mpage():
         try:
@@ -2276,6 +2445,7 @@ def register(app, admin_check=None):
     app.add_url_rule("/combo_carry", "combo_carry_page", _ccarry, methods=["GET"])
     app.add_url_rule("/combo_early", "combo_early_page", _cpage, methods=["GET"])
     app.add_url_rule("/combo_early.csv", "combo_early_csv", _ccsv, methods=["GET"])
+    app.add_url_rule("/combo_plan", "combo_plan_page", _plan, methods=["GET"])
     app.add_url_rule("/combo_missed", "combo_missed_page", _mpage, methods=["GET"])
     app.add_url_rule("/combo_missed.csv", "combo_missed_csv", _mcsv, methods=["GET"])
     app.add_url_rule("/combo_carry_run", "combo_carry_run", _crun, methods=["GET"])
