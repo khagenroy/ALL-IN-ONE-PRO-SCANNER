@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# VERSION: auth_gate v+dot2 (1 Dec 2026) = the original + the page /alerts shows a red dot on its browser-tab icon and a count in the tab title ("(2) Latest alerts") when alerts came in since the tab was last looked at; the tab checks for new alerts every 5 seconds (/alerts?json=1) and reloads itself when it is in front, staying at the same scroll position; each alert is shown as its own block like the ntfy app (icon, time, big title, one line per stock); alerts are kept for 7 days (was about 1 day / 300 alerts) and /alerts?date=YYYY-MM-DD shows one whole day, with day links on the page; the main view shows ALL of today's alerts (at least the latest 100).
 """Login gate for a Flask scanner app. Add to app.py right after `app = Flask(__name__)`:
 
     import auth_gate
@@ -57,32 +58,68 @@ def _contact_line():
 # ---------------------------------------------------------------- alert feed (alerts also shown on the web pages)
 FEED_FILE = os.path.join(_data_dir(), "alerts_feed.jsonl")
 _FEED_LOCK = threading.Lock()
-_FEED_KEEP = 300
+_FEED_KEEP = 6000           # rows kept at most (1 Dec: was 300 = about one day); about 7 days of alerts
+_FEED_DAYS = 7              # alerts older than this many days are dropped when the file is tidied
 
 
 def _feed_add(title, msg, prio):
     try:
         rec = {"t": time.time(), "title": str(title)[:160], "msg": str(msg)[:1500], "p": str(prio or "default")}
         with _FEED_LOCK:
-            rows = []
+            with open(FEED_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             try:
+                big = os.path.getsize(FEED_FILE) > 4_000_000
+            except Exception:
+                big = False
+            if big:                                          # tidy only now and then: keep the last _FEED_DAYS days and at most _FEED_KEEP rows
                 with open(FEED_FILE, "r", encoding="utf-8") as f:
                     rows = [x for x in f.read().splitlines() if x.strip()]
-            except Exception:
-                pass
-            rows.append(json.dumps(rec, ensure_ascii=False))
-            rows = rows[-_FEED_KEEP:]
-            with open(FEED_FILE, "w", encoding="utf-8") as f:
-                f.write("\n".join(rows) + "\n")
+                lim = time.time() - _FEED_DAYS * 86400
+                keep = []
+                for x in rows:
+                    try:
+                        if json.loads(x).get("t", 0) >= lim:
+                            keep.append(x)
+                    except Exception:
+                        pass
+                keep = keep[-_FEED_KEEP:]
+                tmp = FEED_FILE + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write("\n".join(keep) + "\n")
+                os.replace(tmp, FEED_FILE)
     except Exception:
         pass
 
 
 def _feed_read(n=100):
+    """The newest n alerts, newest first. Reads only the end of the file, so it stays fast when the file holds a week of alerts."""
+    out = []
+    try:
+        size = os.path.getsize(FEED_FILE)
+        want = n * 1900 + 4096
+        with open(FEED_FILE, "rb") as f:
+            if size > want:
+                f.seek(size - want)
+                f.readline()                                  # the first line is cut in the middle: skip it
+            data = f.read().decode("utf-8", "replace")
+        for ln in data.splitlines()[-n:]:
+            try:
+                out.append(json.loads(ln))
+            except Exception:
+                pass
+    except Exception:
+        pass
+    out.reverse()
+    return out
+
+
+def _feed_all():
+    """Every stored alert, newest first (for the day view)."""
     out = []
     try:
         with open(FEED_FILE, "r", encoding="utf-8") as f:
-            for ln in f.read().splitlines()[-n:]:
+            for ln in f.read().splitlines():
                 try:
                     out.append(json.loads(ln))
                 except Exception:
@@ -93,72 +130,44 @@ def _feed_read(n=100):
     return out
 
 
-def _feed_ntfy(url, kw, note):
-    h = kw.get("headers") or {}
-    d = kw.get("data")
-    if isinstance(d, bytes):
-        d = d.decode("utf-8", "replace")
-    title = h.get("Title", "Alert")
-    if note:
-        title = "[%s] %s" % (note, title)
-    _feed_add(title, d or "", h.get("Priority", "default"))
-
-
-def _capture_ntfy():
-    """Every phone alert the scanners send to ntfy is also written to the feed, so people without the ntfy app can read it on the web page."""
-    try:
-        import requests
-        if getattr(requests.post, "_ag_wrapped", False):
-            return
-        orig = requests.post
-
-        def post(url, *a, **kw):
-            is_ntfy = isinstance(url, str) and url.startswith("https://ntfy.sh/")
-            try:
-                resp = orig(url, *a, **kw)
-            except Exception as e:
-                if is_ntfy:
-                    _feed_ntfy(url, kw, "NOT SENT (%s)" % type(e).__name__)
-                    try:
-                        print("[ntfy] send failed:", e, flush=True)
-                    except Exception:
-                        pass
-                raise
-            try:
-                if is_ntfy:
-                    sc = getattr(resp, "status_code", 999)
-                    if sc < 300:
-                        _feed_ntfy(url, kw, "")
-                    else:
-                        # ntfy refused it (e.g. 429 = daily limit): still keep it on the Alerts page and say why in the log
-                        _feed_ntfy(url, kw, "PHONE PUSH REFUSED (HTTP %s)" % sc)
-                        try:
-                            print("[ntfy] refused HTTP", sc, (getattr(resp, "text", "") or "")[:200], flush=True)
-                        except Exception:
-                            pass
-            except Exception:
-                pass
-            return resp
-        post._ag_wrapped = True
-        requests.post = post
-    except Exception:
-        pass
+def _ist_day(ts):
+    return time.strftime("%Y-%m-%d", time.gmtime(float(ts or 0) + 19800))
 
 
 def _ist(ts):
     return time.strftime("%d %b %H:%M", time.gmtime(ts + 19800)) + " IST"
 
 
+def _feed_icon(title):
+    t = str(title).lower()
+    if "in a row" in t:
+        return "\U0001F6A8"                      # siren
+    if "strong buy" in t or "first volume" in t or "combo" in t:
+        return "\u26A1\U0001F4C8"               # bolt + chart
+    if "strong sell" in t:
+        return "\U0001F4C9"
+    if "spurt" in t:
+        return "\U0001F4C8"
+    return "\U0001F514"
+
+
 def _feed_html(rows):
+    """Each alert is its own block (like the ntfy phone app): icon, small time, big title, then one line per stock."""
     if not rows:
         return "<div style='color:#8d9bb0;padding:6px 0'>No alert yet. New alerts appear here as soon as the scanner sends them.</div>"
     out = ""
     for r in rows:
         col = {"urgent": "#ef4444", "high": "#f59e0b"}.get(r.get("p"), "#3b82f6")
-        out += (f"<div style='border-left:4px solid {col};background:rgba(24,29,39,.85);border-radius:6px;padding:6px 10px;margin:6px 0'>"
-                f"<div style='font-size:11px;color:#8d9bb0'>{escape(_ist(r.get('t', 0)))}</div>"
-                f"<div style='font-weight:700'>{escape(r.get('title', ''))}</div>"
-                f"<div style='white-space:pre-wrap;font-size:13px'>{escape(r.get('msg', ''))}</div></div>")
+        lines = ""
+        for ln in str(r.get("msg", "")).splitlines():
+            if not ln.strip():
+                continue
+            dim = ln.startswith(("CONSOL BOX breakouts", "The 5-minute", "PREPARE ONLY", "The page /combo_early", "Candle ", "Buy only"))
+            lines += (f"<div style='font-size:{13 if dim else 15}px;line-height:1.45;margin:4px 0;{'color:#9fb0c0;' if dim else ''}overflow-wrap:anywhere'>{escape(ln)}</div>")
+        out += (f"<div style='display:flex;gap:12px;align-items:flex-start;border:1px solid #2f3a50;border-left:5px solid {col};background:rgba(24,29,39,.92);border-radius:12px;padding:14px 16px;margin:14px 0;box-shadow:0 4px 14px rgba(0,0,0,.4)'>"
+                f"<div style='font-size:24px;line-height:1.1;width:44px;flex:none;text-align:center'>{_feed_icon(r.get('title', ''))}</div>"
+                f"<div style='flex:1;min-width:0'><div style='font-size:12px;color:#8d9bb0'>{escape(_ist(r.get('t', 0)))}</div>"
+                f"<div style='font-size:19px;font-weight:700;margin:2px 0 6px'>{escape(r.get('title', ''))}</div>{lines}</div></div>")
     return out
 
 
@@ -738,18 +747,47 @@ def add_alerts_page(app):
     """/alerts: the latest scanner alerts as a web page (no phone app needed) + how to get them on a phone."""
     @app.route("/alerts")
     def _alerts():
+        if request.args.get("json"):          # the page asks this every few seconds to see if a new alert came (same login rules as /alerts)
+            return Response(json.dumps([float(r.get("t", 0) or 0) for r in _feed_read(100)]), mimetype="application/json", headers={"Cache-Control": "no-store"})
         tp = alert_topic()
-        feed = _feed_html(_feed_read(100))
+        day = (request.args.get("date") or "").strip()
+        allr = _feed_all()
+        days = []
+        for r in allr:
+            d_ = _ist_day(r.get("t", 0))
+            if d_ not in days:
+                days.append(d_)
+        if day and day in days:
+            sel = [r for r in allr if _ist_day(r.get("t", 0)) == day][:1500]
+            feed = "<p><b>" + escape(day) + "</b>: " + str(len(sel)) + " alerts (newest first) &middot; <a href='/alerts'>back to the latest</a></p>" + _feed_html(sel)
+        else:
+            _today = _ist_day(time.time())
+            _tr = [r for r in allr if _ist_day(r.get("t", 0)) == _today]
+            feed = _feed_html(_tr[:1500] if len(_tr) >= 100 else allr[:100])          # the main view shows ALL of today's alerts (morning ones too); on a quiet morning it is filled up to 100 with yesterday's
+        chips = " &middot; ".join(f"<a href='/alerts?date={escape(d_)}'>{escape(d_)}</a>" for d_ in days[:8])
+        if chips:
+            feed = f"<p><small>Alerts are kept for {_FEED_DAYS} days. Days: {chips}</small></p>" + feed
         if not tp:
             ph = "<p>No phone alert topic has been set yet. Ask the admin.</p>"
         else:
             ph = ("<ol><li>Install the free <b>ntfy</b> app (Android / iPhone).</li><li>Tap <b>+</b> (Subscribe to topic).</li>"
                   f"<li>Enter this topic name exactly:<br><b style='font-size:18px'>{escape(tp)}</b></li></ol>"
                   "<p><small>Do not share this name with people who have no login. If it stops working, come back here: the admin may have changed it.</small></p>")
+        _rows = _feed_read(100)
+        _ts = json.dumps([float(r.get("t", 0) or 0) for r in _rows])
+        dot = ("<script>(function(){try{var SK='ag-al-y'+location.search;try{var sv=JSON.parse(sessionStorage.getItem(SK)||'null');if(sv&&Date.now()-sv.at<20000&&sv.y>0)window.scrollTo(0,sv.y)}catch(e){}function keep(){try{sessionStorage.setItem(SK,JSON.stringify({y:window.scrollY,at:Date.now()}))}catch(e){}}window.addEventListener('scroll',keep,{passive:true});window.addEventListener('pagehide',keep);window.addEventListener('beforeunload',keep);var T=" + _ts + ",base='Latest alerts',K='ag-alerts-seen',mx=T.length?Math.max.apply(null,T):0;"
+               "function get(){try{return parseFloat(localStorage.getItem(K))}catch(e){return NaN}}function put(v){try{localStorage.setItem(K,String(v))}catch(e){}}"
+               "var l=document.querySelector(\"link[rel~='icon']\");if(!l){l=document.createElement('link');l.rel='icon';document.head.appendChild(l)}"
+               "function icon(d){var c=document.createElement('canvas');c.width=c.height=64;var x=c.getContext('2d');x.fillStyle='#2f6fdc';x.beginPath();x.arc(32,32,28,0,6.3);x.fill();"
+               "x.fillStyle='#fff';x.font='bold 34px Arial';x.textAlign='center';x.textBaseline='middle';x.fillText('A',32,35);"
+               "if(d){x.fillStyle='#fff';x.beginPath();x.arc(47,17,16,0,6.3);x.fill();x.fillStyle='#e53935';x.beginPath();x.arc(47,17,12,0,6.3);x.fill()}l.type='image/png';l.href=c.toDataURL('image/png')}"
+               "function show(){var s=get();if(isNaN(s)){s=mx;put(s)}var n=T.filter(function(v){return v>s}).length;"
+               "if(!document.hidden&&document.hasFocus()){put(mx);n=0}document.title=(n?'('+n+') ':'')+base;icon(n>0)}"
+               "show();document.addEventListener('visibilitychange',show);window.addEventListener('focus',show);var fresh=false;function poll(){fetch('/alerts?json=1',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(a){if(!a||!a.length)return;var m=Math.max.apply(null,a);if(m>mx){mx=m;T=a;if(!document.hidden&&document.hasFocus()){location.reload()}else{show()}}}).catch(function(){})}setInterval(poll,5000)}catch(e){}})();</script>")
         body = ("<meta http-equiv=refresh content=60><h2>Latest alerts</h2><p><small>Same alerts as the phone. This page refreshes every minute. "
                 "Alerts are information only, not advice to buy or sell.</small></p>" + feed +
                 "<details style='margin-top:14px'><summary style='cursor:pointer;color:#7db3ff'>Also get them on your phone (optional)</summary>" + ph + "</details>"
-                "<p><a href='/'>Home</a></p>")
+                "<p><a href='/'>Home</a></p>" + dot)
         return _page("Alerts", body, wide=True)
 
 
