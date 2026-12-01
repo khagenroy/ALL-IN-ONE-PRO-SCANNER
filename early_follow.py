@@ -1,5 +1,5 @@
 """
-VERSION: v23 (1 Dec 2026, new phone heads-up 'EARLY: FIRST VOLUME CANDLE FORMING' while the 5-minute candle is still forming (volume already >= 10x, green, closing near its high, above the SMAs): PREPARE ONLY, the buy stays the 'FIRST VOLUME CANDLE BUY' after the close) = v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
+VERSION: v24 (1 Dec 2026, OWN phone alerts (web push): page /alerts_phone, every ntfy alert is also pushed to the registered Android phones; keys on the persistent disk; needs pywebpush in requirements.txt) = v23 (1 Dec 2026, new phone heads-up 'EARLY: FIRST VOLUME CANDLE FORMING' while the 5-minute candle is still forming (volume already >= 10x, green, closing near its high, above the SMAs): PREPARE ONLY, the buy stays the 'FIRST VOLUME CANDLE BUY' after the close) = v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
 WHY   The swing scan sees a 30m / 60m signal only AFTER the candle closes, then needs 1-3 minutes to scan ~800 stocks, and it sees the break of the signal candle's high only at the NEXT
@@ -102,6 +102,172 @@ def _tg_line():
     if not _tg["on"]:
         return "<p style='color:#9fb0c0'>Telegram copy of the alerts: not set up (the Render settings TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are missing).</p>"
     return "<p style='color:#9fb0c0'>Telegram copy of the alerts: %d sent OK, %d FAILED; last %s HTTP %s.</p>" % (_tg["ok"], _tg["fail"], _tg["at"], _tg["code"])
+
+
+# ---- v24: OWN PHONE ALERTS (web push). The phone opens /alerts_phone once, taps "Allow alerts"; from then on every alert that goes to ntfy is also pushed to the phone by the scanner itself (no ntfy quota, no Telegram).
+#      The keys are made automatically and kept on the persistent disk (results folder); nothing to set on Render. Needs the python package pywebpush (requirements.txt); without it the page says so and nothing else is affected.
+_wp = {"on": False, "ok": 0, "fail": 0, "at": "-", "code": "-", "err": ""}
+_wp_lock = threading.RLock()
+WP_KEYS = os.path.join(sw.RESULTS_DIR, "webpush_vapid_private.pem")
+WP_SUBS = os.path.join(sw.RESULTS_DIR, "webpush_subs.json")
+
+
+def _wp_pub():
+    """Public key (base64url, uncompressed point) for the browser; makes the key pair the first time."""
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    with _wp_lock:
+        if not os.path.exists(WP_KEYS):
+            os.makedirs(os.path.dirname(WP_KEYS), exist_ok=True)
+            key = ec.generate_private_key(ec.SECP256R1())
+            with open(WP_KEYS, "wb") as f:
+                f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        with open(WP_KEYS, "rb") as f:
+            key = serialization.load_pem_private_key(f.read(), password=None)
+    raw = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _wp_subs():
+    try:
+        with open(WP_SUBS, "r", encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, list) else []
+    except Exception:
+        return []
+
+
+def _wp_save(subs):
+    os.makedirs(os.path.dirname(WP_SUBS), exist_ok=True)
+    tmp = WP_SUBS + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(subs, f)
+    os.replace(tmp, WP_SUBS)
+
+
+def _wp_add(sub):
+    if not isinstance(sub, dict) or not str(sub.get("endpoint", "")).startswith("https://") or not isinstance(sub.get("keys"), dict):
+        return False
+    with _wp_lock:
+        subs = [x for x in _wp_subs() if x.get("endpoint") != sub["endpoint"]]
+        subs.append({"endpoint": sub["endpoint"], "keys": {"p256dh": str(sub["keys"].get("p256dh", "")), "auth": str(sub["keys"].get("auth", ""))}})
+        _wp_save(subs[-20:])
+    return True
+
+
+def _wp_send(title, body):
+    """Push one alert to every stored phone. Never raises."""
+    try:
+        subs = _wp_subs()
+        if not subs:
+            return
+        from pywebpush import webpush, WebPushException
+        payload = json.dumps({"title": str(title)[:150], "body": str(body)[:1800]})
+        dead = []
+        for sub in subs:
+            try:
+                webpush(subscription_info=sub, data=payload, vapid_private_key=WP_KEYS, vapid_claims={"sub": "mailto:scanner@example.com"}, ttl=3600, timeout=10)
+                _wp["ok"] += 1
+                _wp["code"] = 201
+            except WebPushException as e:
+                code = getattr(getattr(e, "response", None), "status_code", 0)
+                _wp["fail"] += 1
+                _wp["code"] = code
+                if code in (404, 410):
+                    dead.append(sub["endpoint"])
+                log.warning("phone push refused: HTTP %s %s", code, str(e)[:120])
+            except Exception as e:
+                _wp["fail"] += 1
+                _wp["code"] = "error"
+                log.warning("phone push failed: %s", e)
+        _wp["at"] = datetime.now(IST).strftime("%H:%M:%S")
+        if dead:
+            with _wp_lock:
+                _wp_save([x for x in _wp_subs() if x.get("endpoint") not in dead])
+    except ImportError:
+        _wp["err"] = "the package pywebpush is not installed (add it to requirements.txt)"
+    except Exception as e:
+        _wp["fail"] += 1
+        log.warning("phone push could not start: %s", e)
+
+
+def _wp_install():
+    try:
+        import requests as _rq
+        if getattr(_rq.post, "_wp_mirror", False):
+            return
+        _prev = _rq.post
+
+        def _post(url, *a, **kw):
+            resp = _prev(url, *a, **kw)
+            try:
+                if isinstance(url, str) and "ntfy.sh/" in url and "switched off" not in str(getattr(resp, "text", "")):
+                    title = str((kw.get("headers") or {}).get("Title", ""))
+                    body = kw.get("data", a[0] if a else "")
+                    if isinstance(body, (bytes, bytearray)):
+                        body = bytes(body).decode("utf-8", "replace")
+                    threading.Thread(target=_wp_send, args=(title, str(body or "")), daemon=True, name="phone-push").start()
+            except Exception:
+                pass
+            return resp
+        _post._wp_mirror = True
+        _rq.post = _post
+        _wp["on"] = True
+        log.info("own phone alerts (web push) are ON")
+    except Exception as e:
+        log.warning("own phone alerts could not start: %s", e)
+
+
+_wp_install()
+
+
+def _wp_line():
+    n = len(_wp_subs())
+    if _wp["err"]:
+        return "<p style='color:#ff7070'>Own phone alerts: %s.</p>" % html.escape(_wp["err"])
+    return "<p style='color:#9fb0c0'>Own phone alerts: %d phone(s) registered, %d sent OK, %d FAILED; last %s HTTP %s. <a href='/alerts_phone' target='_blank' rel='noopener' style='color:#8ab4f8'>Set up / test a phone</a></p>" % (n, _wp["ok"], _wp["fail"], _wp["at"], _wp["code"])
+
+
+_WP_SW = """self.addEventListener('push', function (e) {
+  var d = {title: 'Scanner alert', body: ''};
+  try { d = e.data.json(); } catch (x) {}
+  e.waitUntil(self.registration.showNotification(d.title || 'Scanner alert', {body: d.body || '', tag: 'scanner-' + Date.now(), requireInteraction: false, data: {url: '/combo_early'}}));
+});
+self.addEventListener('notificationclick', function (e) {
+  e.notification.close();
+  e.waitUntil(clients.openWindow((e.notification.data && e.notification.data.url) || '/combo_early'));
+});
+"""
+
+
+def wp_page_html():
+    try:
+        pub = _wp_pub()
+        err = ""
+    except Exception as e:
+        pub, err = "", "keys could not be made: %s" % e
+    try:
+        import pywebpush  # noqa: F401
+    except Exception:
+        err = err or "the package pywebpush is not installed on the server - add the line  pywebpush  to requirements.txt and deploy again"
+    return ("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Own phone alerts</title>"
+            "<style>body{font-family:sans-serif;background:#0b1220;color:#e6edf3;padding:16px;max-width:640px;margin:auto}button{font-size:18px;padding:12px 18px;margin:8px 8px 8px 0;border-radius:8px;border:0;background:#2f6feb;color:#fff}"
+            "a{color:#8ab4f8}#m{margin-top:14px;padding:10px;background:#16213a;border-radius:8px;min-height:24px}</style></head><body>"
+            "<h2>Own phone alerts</h2><p>Open this page on the phone that should get the alerts (Android, Chrome). Tap <b>Allow alerts</b>, accept the question, then tap <b>Send a test alert</b>.</p>"
+            + ("<p style='color:#ff7070'>%s</p>" % html.escape(err) if err else "") +
+            "<button onclick='allow()'>Allow alerts</button><button onclick='testit()'>Send a test alert</button>"
+            "<div id='m'></div><p><a href='/combo_early' target='_blank' rel='noopener'>Today's signals</a> &middot; <a href='/combo_carry' target='_blank' rel='noopener'>Carried-over list</a></p>"
+            "<script>var PUB=" + json.dumps(pub) + ";function msg(t){document.getElementById('m').textContent=t}"
+            "function b64(s){var p='='.repeat((4-s.length%4)%4),b=(s+p).replace(/-/g,'+').replace(/_/g,'/'),r=atob(b),o=new Uint8Array(r.length);for(var i=0;i<r.length;i++)o[i]=r.charCodeAt(i);return o}"
+            "async function allow(){try{if(!('serviceWorker' in navigator)||!('PushManager' in window)){msg('This browser cannot receive alerts. Use Chrome on Android.');return}"
+            "var reg=await navigator.serviceWorker.register('/alerts_phone_sw.js');await navigator.serviceWorker.ready;"
+            "var perm=await Notification.requestPermission();if(perm!=='granted'){msg('Not allowed. Allow notifications for this site in the browser settings, then try again.');return}"
+            "var sub=await reg.pushManager.getSubscription();if(!sub){sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64(PUB)})}"
+            "var r=await fetch('/alerts_phone_sub',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)});"
+            "msg(r.ok?'Done. This phone is registered. Tap Send a test alert.':'The server refused it: HTTP '+r.status)}catch(e){msg('Error: '+e)}}"
+            "async function testit(){try{var r=await fetch('/alerts_phone_test',{method:'POST'});msg(await r.text())}catch(e){msg('Error: '+e)}}"
+            "</script></body></html>")
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -1723,7 +1889,7 @@ def _carry_parts():
     listing = carry_html
     carry_html = ("<p style='color:#9fb0c0'>Scan status: %s. <a href='/combo_carry_run' target='_blank' rel='noopener'>Run the scan now</a> (about the last session's candles; takes a few minutes). Done automatically after %02d:%02d on every trading day. Last look: %s, %d candidate(s), %d downloaded. First volume candle look: %s, %d candidate(s), %d downloaded, %d alert(s) today. Phone alerts since the last restart: %d sent OK, %d FAILED; last: %s HTTP %s %s %s.</p>" % (
         html.escape(_carry["msg"] or "idle") + ((" %d / %d" % (_carry["done"], _carry["total"])) if _carry["running"] else ""), CARRY_FROM[0], CARRY_FROM[1], _look["at"], _look["cands"], _look["done"], _fvstat["at"], _fvstat["cands"], _fvstat["done"], _fvstat["alerts"], _ntfy["ok"], _ntfy["fail"], _ntfy["at"], _ntfy["code"], html.escape(str(_ntfy["who"])), html.escape(str(_ntfy["txt"])))) + carry_html
-    carry_html = _tg_line() + carry_html
+    carry_html = _tg_line() + _wp_line() + carry_html
     return carry_html[:len(carry_html) - len(listing)], listing
 
 
@@ -1741,7 +1907,7 @@ def combo_html(day=None):
     chips = " ".join("<a href='?date=%s' style='color:#8ab4f8'>%s</a>" % (d, d) for d in days[-10:])
     carry_html, _listing = _carry_parts()
     return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='20'><title>Early combo buy</title>%s</head><body>"
-            "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>early_follow v23 &middot; <a href='/combo_carry' target='_blank' rel='noopener' style='color:#8ab4f8'>Carried-over STRONG BUY list (own page)</a> &middot; SPURT COMBO: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
+            "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>early_follow v24 &middot; <a href='/combo_carry' target='_blank' rel='noopener' style='color:#8ab4f8'>Carried-over STRONG BUY list (own page)</a> &middot; SPURT COMBO: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
             "Alert comes while the 5-minute candle is STILL FORMING; after it closes the row becomes CONFIRMED or FADED. Looked at: ALL stocks through the quick price/volume screen, plus the carried-over STRONG BUYs and today's early spurt list. "
             "Alert only, no order. Now %s IST. <a href='/combo_early.csv' target='_blank' rel='noopener'>CSV (all days)</a> &middot; <a href='/early_follow' target='_blank' rel='noopener'>Early follow</a></p>"
             "<p>Days: %s</p>%s%s</body></html>") % (_CSS, show, COMBO_SEQ_N, _now().strftime("%H:%M:%S"), chips or "-", carry_html,
@@ -1754,7 +1920,7 @@ def combo_carry_html():
     """v22: the carried-over STRONG BUY list on its own page (it is 300+ rows, so today's signals on /combo_early were far below it)."""
     status, listing = _carry_parts()
     return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='60'><title>Carried-over STRONG BUY</title>%s</head><body>"
-            "<h2>CARRIED-OVER STRONG BUY LIST</h2><p style='color:#9fb0c0'>early_follow v23 &middot; Stocks that ended the last session with a STRONG BUY (box breakout) that is still inside its %d-candle window; "
+            "<h2>CARRIED-OVER STRONG BUY LIST</h2><p style='color:#9fb0c0'>early_follow v24 &middot; Stocks that ended the last session with a STRONG BUY (box breakout) that is still inside its %d-candle window; "
             "the scanner watches ONLY the spurt part for them in the morning. Now %s IST. <a href='/combo_early' target='_blank' rel='noopener' style='color:#8ab4f8'>Today's signals</a> &middot; "
             "<a href='/combo_early.csv' target='_blank' rel='noopener' style='color:#8ab4f8'>CSV (all days)</a></p>%s%s</body></html>") % (
         _CSS, COMBO_SEQ_N, _now().strftime("%H:%M:%S"), status, listing)
@@ -1803,6 +1969,36 @@ def register(app, admin_check=None):
             log.exception("/combo_carry failed")
             return "<p>Carried-over list failed - see the logs.</p>", 500
 
+    def _wpage():
+        try:
+            return wp_page_html()
+        except Exception:
+            log.exception("/alerts_phone failed")
+            return "<p>Phone alert page failed - see the logs.</p>", 500
+
+    def _wpsw():
+        return Response(_WP_SW, mimetype="application/javascript", headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"})
+
+    def _wpsub():
+        try:
+            return ("ok", 200) if _wp_add(request.get_json(force=True, silent=True)) else ("bad subscription", 400)
+        except Exception:
+            log.exception("/alerts_phone_sub failed")
+            return "error", 500
+
+    def _wptest():
+        if not _wp_subs():
+            return "No phone is registered yet - tap Allow alerts first."
+        before = _wp["ok"]
+        _wp_send("TEST - own phone alert", "If you see this on your phone, the scanner's own alerts work.")
+        if _wp["err"]:
+            return "Not sent: " + _wp["err"]
+        return "Test sent to %d phone(s): %d delivered to the push service, %d failed so far." % (len(_wp_subs()), _wp["ok"] - before, _wp["fail"])
+
+    app.add_url_rule("/alerts_phone", "alerts_phone_page", _wpage, methods=["GET"])
+    app.add_url_rule("/alerts_phone_sw.js", "alerts_phone_sw", _wpsw, methods=["GET"])
+    app.add_url_rule("/alerts_phone_sub", "alerts_phone_sub", _wpsub, methods=["POST"])
+    app.add_url_rule("/alerts_phone_test", "alerts_phone_test", _wptest, methods=["POST"])
     app.add_url_rule("/combo_carry", "combo_carry_page", _ccarry, methods=["GET"])
     app.add_url_rule("/combo_early", "combo_early_page", _cpage, methods=["GET"])
     app.add_url_rule("/combo_early.csv", "combo_early_csv", _ccsv, methods=["GET"])
