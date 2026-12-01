@@ -22,7 +22,7 @@ from flask import request, redirect, session, Response
 from werkzeug.security import generate_password_hash, check_password_hash
 
 _LOCK = threading.Lock()
-_OPEN = ("/health", "/login", "/register", "/setup", "/logout", "/bg/home.jpg", "/bg/page.jpg", "/signals_in")
+_OPEN = ("/health", "/login", "/register", "/setup", "/logout", "/bg/home.jpg", "/bg/page.jpg", "/signals_in", "/alert_relay")
 _FAILS = {}  # ip -> [timestamps] of recent failed logins
 
 
@@ -201,6 +201,19 @@ def _feed_icon(title):
     if "spurt" in t:
         return "\U0001F4C8"
     return "\U0001F514"
+
+
+_TOPICS = (("all", "All alerts"), ("scanner", "Scanner"), ("bridge", "Dhan bridge"), ("fno", "F&O scanner"))
+
+
+def _topic(r):
+    """Which topic an alert belongs to: alerts relayed from the bridge / F&O scanner carry a [BRIDGE] / [F&O] tag in the title, everything else is the scanner's own."""
+    t = str(r.get("title", ""))
+    if t.startswith("[BRIDGE]"):
+        return "bridge"
+    if t.startswith("[F&O]"):
+        return "fno"
+    return "scanner"
 
 
 def _feed_html(rows):
@@ -804,6 +817,13 @@ def add_alerts_page(app):
         tp = alert_topic()
         day = (request.args.get("date") or "").strip()
         allr = _feed_all()
+        sel_t = (request.args.get("topic") or "all").strip()
+        if sel_t not in [k for k, _n in _TOPICS]:
+            sel_t = "all"
+        _all_rows = allr
+        if sel_t != "all":
+            allr = [r for r in allr if _topic(r) == sel_t]
+        _tq = "" if sel_t == "all" else "&topic=" + sel_t
         days = []
         for r in allr:
             d_ = _ist_day(r.get("t", 0))
@@ -811,12 +831,12 @@ def add_alerts_page(app):
                 days.append(d_)
         if day and day in days:
             sel = [r for r in allr if _ist_day(r.get("t", 0)) == day][:1500]
-            feed = "<p><b>" + escape(day) + "</b>: " + str(len(sel)) + " alerts (newest first) &middot; <a href='/alerts'>back to the latest</a></p>" + _feed_html(sel)
+            feed = "<p><b>" + escape(day) + "</b>: " + str(len(sel)) + " alerts (newest first) &middot; <a href='/alerts" + ("" if sel_t == "all" else "?topic=" + sel_t) + "'>back to the latest</a></p>" + _feed_html(sel)
         else:
             _today = _ist_day(time.time())
             _tr = [r for r in allr if _ist_day(r.get("t", 0)) == _today]
             feed = _feed_html(_tr[:1500] if len(_tr) >= 100 else allr[:100])          # the main view shows ALL of today's alerts (morning ones too); on a quiet morning it is filled up to 100 with yesterday's
-        chips = " &middot; ".join(f"<a href='/alerts?date={escape(d_)}'>{escape(d_)}</a>" for d_ in days[:8])
+        chips = " &middot; ".join(f"<a href='/alerts?date={escape(d_)}{_tq}'>{escape(d_)}</a>" for d_ in days[:8])
         if chips:
             feed = f"<p><small>Alerts are kept for {_FEED_DAYS} days. Days: {chips}</small></p>" + feed
         if not tp:
@@ -836,10 +856,35 @@ def add_alerts_page(app):
                "function show(){var s=get();if(isNaN(s)){s=mx;put(s)}var n=T.filter(function(v){return v>s}).length;"
                "if(!document.hidden&&document.hasFocus()){put(mx);n=0}document.title=(n?'('+n+') ':'')+base;icon(n>0)}"
                "show();document.addEventListener('visibilitychange',show);window.addEventListener('focus',show);var fresh=false;function poll(){fetch('/alerts?json=1',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(a){if(!a||!a.length)return;var m=Math.max.apply(null,a);if(m>mx){mx=m;T=a;if(!document.hidden&&document.hasFocus()){location.reload()}else{show()}}}).catch(function(){})}setInterval(poll,5000)}catch(e){}})();</script>")
-        body = ("<meta http-equiv=refresh content=60><h2>Latest alerts</h2><p><small>Same alerts as the phone. This page refreshes every minute. "
-                "Alerts are information only, not advice to buy or sell.</small></p>" + feed +
-                "<details style='margin-top:14px'><summary style='cursor:pointer;color:#7db3ff'>Also get them on your phone (optional)</summary>" + ph + "</details>"
-                "<p><a href='/'>Home</a></p>" + dot)
+        _today2 = _ist_day(time.time())
+        _cnt = {"all": 0, "scanner": 0, "bridge": 0, "fno": 0}
+        _tsmap = {"scanner": [], "bridge": [], "fno": []}
+        for r in _all_rows:
+            _tp = _topic(r)
+            _tsmap[_tp].append(float(r.get("t", 0) or 0))
+            if _ist_day(r.get("t", 0)) == _today2:
+                _cnt[_tp] += 1
+                _cnt["all"] += 1
+        side = ""
+        for k, n_ in _TOPICS:
+            act = "background:#22344d;border-left:4px solid #4fc3f7;" if k == sel_t else "border-left:4px solid transparent;"
+            href = "/alerts" if k == "all" else "/alerts?topic=" + k
+            side += (f"<a class=agtp data-t='{k}' href='{href}' style='display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;color:#e6edf3;text-decoration:none;white-space:nowrap;{act}'>"
+                     f"<span>{escape(n_)} <small style='color:#8d9bb0'>({_cnt[k]} today)</small></span><b class=agbd style='display:none;background:#e53935;color:#fff;border-radius:10px;padding:1px 8px;font-size:12px'></b></a>")
+        lay = ("<style>.agt{display:flex;gap:16px;align-items:flex-start}.agside{flex:0 0 220px;background:rgba(22,32,48,.92);border:1px solid #2f3a50;border-radius:10px;overflow:hidden;position:sticky;top:50px}"
+               ".agmain{flex:1;min-width:0}@media(max-width:760px){.agt{display:block}.agside{display:flex;overflow-x:auto;position:static;margin-bottom:10px}.agside a{flex:0 0 auto}}</style>"
+               f"<div class=agt><div class=agside>{side}</div><div class=agmain>__MAIN__</div></div>"
+               "<script>(function(){try{var TS=" + json.dumps(_tsmap) + ",SEL=" + json.dumps(sel_t) + ",P='ag-tp-seen-';function mx(a){return a.length?Math.max.apply(null,a):0}"
+               "function seen(t){var v=parseFloat(localStorage.getItem(P+t));if(isNaN(v)){v=mx(TS[t]);localStorage.setItem(P+t,String(v))}return v}"
+               "var tot=0;['scanner','bridge','fno'].forEach(function(t){var s=seen(t),n=TS[t].filter(function(v){return v>s}).length;"
+               "if(SEL==='all'||SEL===t){localStorage.setItem(P+t,String(mx(TS[t])));n=0}tot+=n;"
+               "var b=document.querySelector(\"a.agtp[data-t='\"+t+\"'] .agbd\");if(b&&n){b.textContent=n;b.style.display='inline-block'}});"
+               "var ba=document.querySelector(\"a.agtp[data-t='all'] .agbd\");if(ba&&tot){ba.textContent=tot;ba.style.display='inline-block'}}catch(e){}})();</script>")
+        _main = ("<h2>Latest alerts" + ("" if sel_t in ("all", "scanner") else " - " + escape(dict(_TOPICS)[sel_t])) + "</h2><p><small>Same alerts as the phone. This page refreshes every minute. "
+                 "Alerts are information only, not advice to buy or sell.</small></p>" + feed +
+                 "<details style='margin-top:14px'><summary style='cursor:pointer;color:#7db3ff'>Also get them on your phone (optional)</summary>" + ph + "</details>"
+                 "<p><a href='/'>Home</a></p>")
+        body = "<meta http-equiv=refresh content=60>" + lay.replace("__MAIN__", _main) + dot
         return _page("Alerts", body, wide=True)
 
 
