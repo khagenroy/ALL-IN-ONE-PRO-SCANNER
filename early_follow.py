@@ -1,5 +1,5 @@
 """
-VERSION: v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
+VERSION: v23 (1 Dec 2026, new phone heads-up 'EARLY: FIRST VOLUME CANDLE FORMING' while the 5-minute candle is still forming (volume already >= 10x, green, closing near its high, above the SMAs): PREPARE ONLY, the buy stays the 'FIRST VOLUME CANDLE BUY' after the close) = v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
 WHY   The swing scan sees a 30m / 60m signal only AFTER the candle closes, then needs 1-3 minutes to scan ~800 stocks, and it sees the break of the signal candle's high only at the NEXT
@@ -1294,6 +1294,73 @@ def fv_eval(d, today, now_naive, mult=FV_MULT, close_pct=FV_CLOSE_PCT):
     return {"slot": idx[i], "high": float(h[i]), "low": float(l[i]), "close": float(c[i]), "vx": float(v[i] / avg50p[i]), "pos": float(pos), "last": float(c[-1])}
 
 
+def fv_forming(d, today, now_naive, mult=FV_MULT, close_pct=FV_CLOSE_PCT):
+    """v23: HEADS-UP only. The candle that is still forming (last row, today) already has volume >= mult x the average of the 50 before it, no earlier candle of today had that, and so far it is green,
+    closes >= close_pct % up its range so far and is above SMA 9/21/60 in order. Returns a dict or None. Nothing is bought on this."""
+    n = len(d)
+    if n < 70:
+        return None
+    idx = d.index
+    j = n - 1
+    if idx[j].strftime("%Y-%m-%d") != today or idx[j] + pd.Timedelta(minutes=5) <= now_naive:
+        return None
+    o = d["open"].to_numpy(float)
+    h = d["high"].to_numpy(float)
+    l = d["low"].to_numpy(float)
+    c = d["close"].to_numpy(float)
+    v = d["volume"].to_numpy(float)
+    vs, cs = pd.Series(v), pd.Series(c)
+    avg50p = vs.rolling(50).mean().shift(1).to_numpy()
+    m9, m21, m60 = cs.rolling(9).mean().to_numpy(), cs.rolling(21).mean().to_numpy(), cs.rolling(60).mean().to_numpy()
+    for i in range(n - 1):
+        if idx[i].strftime("%Y-%m-%d") == today and avg50p[i] > 0 and v[i] >= mult * avg50p[i]:
+            return None                                                       # an earlier candle today was already the first volume candle
+    if not (avg50p[j] > 0) or v[j] < mult * avg50p[j] or np.isnan(m60[j]) or h[j] <= l[j]:
+        return None
+    pos = (c[j] - l[j]) / (h[j] - l[j]) * 100.0
+    if not (c[j] > o[j] and pos >= close_pct and c[j] > m9[j] and c[j] > m21[j] and c[j] > m60[j] and m9[j] > m21[j] > m60[j]):
+        return None
+    return {"slot": idx[j], "high": float(h[j]), "low": float(l[j]), "last": float(c[j]), "vx": float(v[j] / avg50p[j]), "pos": float(pos)}
+
+
+_fvwarned = set()                        # (symbol, day): the heads-up is sent once per stock per day
+
+
+def _fvwarn_send(rows):
+    """v23: ONE phone message per look for the heads-ups (title starts with 'EARLY: ' so the scanner's alert filter lets it through)."""
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic or not rows:
+        return
+
+    def _go():
+        try:
+            import requests
+            lines = ["%s  Rs %.2f | volume so far %.1fx | high so far %.2f | low so far %.2f" % (x["symbol"], x["last"], x["vx"], x["high"], x["low"]) for x in rows[:15]]
+            title = "EARLY: FIRST VOLUME CANDLE FORMING (%d)" % len(rows)
+            body = "\n".join(lines) + "\nPREPARE ONLY - NOT a buy signal. The candle is still forming, so the high / low can still change. Buy only after the alert 'FIRST VOLUME CANDLE BUY' (candle closed)."
+            code, txt = 0, ""
+            for _wait in (0, 6):
+                if _wait:
+                    time.sleep(_wait)
+                try:
+                    resp = requests.post("https://ntfy.sh/" + topic, data=body.encode("utf-8"), timeout=10, headers={"Title": title, "Tags": "eyes"})
+                    code, txt = resp.status_code, (resp.text or "")[:80]
+                except Exception as e:
+                    code, txt = 0, "error: %s" % e
+                if 200 <= code < 300 or code == 429:
+                    break
+            _ntfy.update(at=_now().strftime("%H:%M:%S"), code=code, who="%d forming" % len(rows), txt=txt)
+            if 200 <= code < 300 and "switched off" not in str(txt).lower():
+                _ntfy["ok"] += 1
+            else:
+                _ntfy["fail"] += 1
+                log.warning("first volume heads-up: ntfy FAILED: HTTP %s %s", code, txt)
+        except Exception as e:
+            _ntfy["fail"] += 1
+            log.warning("first volume heads-up failed: %s", e)
+    threading.Thread(target=_go, daemon=True, name="fv-warn").start()
+
+
 def _fv_candidates(now):
     out, seen = [], set()
     try:
@@ -1320,7 +1387,7 @@ def _fv_candidates(now):
     return out
 
 
-def fv_tick(now=None, fetch=None, candidates=None, send_fn=None):
+def fv_tick(now=None, fetch=None, candidates=None, send_fn=None, warn_fn=None):
     """One look for the FIRST VOLUME CANDLE alert. Returns the number of new alerts. Never raises."""
     try:
         now = now or _now()
@@ -1339,17 +1406,28 @@ def fv_tick(now=None, fetch=None, candidates=None, send_fn=None):
             _fvdone.pop(k, None)
         _fvstat.update(at=now.strftime("%H:%M:%S"), cands=len(cands), done=0)
         log.info("first volume candle: %d candidate(s) this look (max %d downloaded)", len(cands), FV_MAX_FETCH)
-        new, done_n = 0, 0
+        new, done_n, warn = 0, 0, []
         for sym, sid in cands:
             if done_n >= FV_MAX_FETCH:
                 break
-            if (sym, slot) in _fvdone:
+            mid = (now.minute % 5) >= 3                                  # v23: in the last 2 minutes of the candle a second look judges the FORMING candle (heads-up)
+            key = (sym, slot, "m") if mid else (sym, slot)
+            if key in _fvdone or (mid and (sym, day) in _fvwarned):
                 continue
-            _fvdone[(sym, slot)] = now
+            _fvdone[key] = now
             done_n += 1
             _fvstat["done"] = done_n
             d = fetch(sid)
             if d is None or len(d) == 0:
+                continue
+            if mid:
+                w = fv_forming(d, day, nowv)
+                if w:
+                    with _clocked() as a:
+                        have = any(x["id"] == "FV|%s|%s" % (sym, day) for x in a.get(day, []))
+                    if not have:
+                        _fvwarned.add((sym, day))
+                        warn.append(dict(w, symbol=sym))
                 continue
             r = fv_eval(d, day, nowv)
             if not r:
@@ -1373,6 +1451,9 @@ def fv_tick(now=None, fetch=None, candidates=None, send_fn=None):
             _fvstat["alerts"] += 1
             log.info("first volume candle: %s %.0fx  entry %.2f sl %.2f", sym, r["vx"], ent, sl)
             send_fn(it)
+        if warn:
+            log.info("first volume heads-up: %s", [x["symbol"] for x in warn])
+            (warn_fn or _fvwarn_send)(warn)
         return new
     except Exception as e:
         log.warning("first volume candle tick failed: %s", e)
@@ -1660,7 +1741,7 @@ def combo_html(day=None):
     chips = " ".join("<a href='?date=%s' style='color:#8ab4f8'>%s</a>" % (d, d) for d in days[-10:])
     carry_html, _listing = _carry_parts()
     return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='20'><title>Early combo buy</title>%s</head><body>"
-            "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>early_follow v22 &middot; <a href='/combo_carry' target='_blank' rel='noopener' style='color:#8ab4f8'>Carried-over STRONG BUY list (own page)</a> &middot; SPURT COMBO: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
+            "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>early_follow v23 &middot; <a href='/combo_carry' target='_blank' rel='noopener' style='color:#8ab4f8'>Carried-over STRONG BUY list (own page)</a> &middot; SPURT COMBO: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
             "Alert comes while the 5-minute candle is STILL FORMING; after it closes the row becomes CONFIRMED or FADED. Looked at: ALL stocks through the quick price/volume screen, plus the carried-over STRONG BUYs and today's early spurt list. "
             "Alert only, no order. Now %s IST. <a href='/combo_early.csv' target='_blank' rel='noopener'>CSV (all days)</a> &middot; <a href='/early_follow' target='_blank' rel='noopener'>Early follow</a></p>"
             "<p>Days: %s</p>%s%s</body></html>") % (_CSS, show, COMBO_SEQ_N, _now().strftime("%H:%M:%S"), chips or "-", carry_html,
@@ -1673,7 +1754,7 @@ def combo_carry_html():
     """v22: the carried-over STRONG BUY list on its own page (it is 300+ rows, so today's signals on /combo_early were far below it)."""
     status, listing = _carry_parts()
     return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='60'><title>Carried-over STRONG BUY</title>%s</head><body>"
-            "<h2>CARRIED-OVER STRONG BUY LIST</h2><p style='color:#9fb0c0'>early_follow v22 &middot; Stocks that ended the last session with a STRONG BUY (box breakout) that is still inside its %d-candle window; "
+            "<h2>CARRIED-OVER STRONG BUY LIST</h2><p style='color:#9fb0c0'>early_follow v23 &middot; Stocks that ended the last session with a STRONG BUY (box breakout) that is still inside its %d-candle window; "
             "the scanner watches ONLY the spurt part for them in the morning. Now %s IST. <a href='/combo_early' target='_blank' rel='noopener' style='color:#8ab4f8'>Today's signals</a> &middot; "
             "<a href='/combo_early.csv' target='_blank' rel='noopener' style='color:#8ab4f8'>CSV (all days)</a></p>%s%s</body></html>") % (
         _CSS, COMBO_SEQ_N, _now().strftime("%H:%M:%S"), status, listing)
