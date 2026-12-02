@@ -1,5 +1,5 @@
 """
-VERSION: v46 (2 Dec 2026, /combo_early shows the FIRST VOLUME CANDLE list: every stock looked at today, why it is on the list (own avg multiple / turnover / shares / screen) and the result (waiting / checked / SIGNAL). v45 (2 Dec 2026, FIRST VOLUME CANDLE: after the close the all-stock scan saves each stock OWN average volume (last 50 candles) to results/fv_avg50.json (no extra download); next morning, before 09:40, every stock whose day volume is >= 6x its own average is looked at - price-neutral, no turnover; the v44 lists stay as the back-up. v44 (2 Dec 2026, FIRST VOLUME CANDLE: before 09:40 the stocks looked at are the top 120 by turnover PLUS the top 150 by shares traded (price-neutral, so cheaper stocks with a real 10x spurt are no longer hidden behind expensive ones); downloads per look 15 -> 30). v43 (1 Dec 2026, fix: saving the ticked stocks on /combo_plan failed (the re module was not imported in plan_save)). v42 (1 Dec 2026, /combo_plan is a FORM: tick boxes + editable entry / SL / qty / targets; only the ticked stocks are saved into the order watcher (nothing is loaded automatically any more)). v41 (1 Dec 2026, the frozen plan leaves out confirmed signals whose price has already reached T1 or touched the SL later the same day (same test as the missed list); the page names them). v40 (1 Dec 2026, the frozen /combo_plan is loaded into the existing order WATCHER (plan_page): next trading day it follows the stocks on closed 5-minute candles and sends the order to the bridge when the entry breaks (same checks as /plan; planned flag; bridge rules + scanner-auto switch apply). Max 12 stocks, strongest first. A hand-typed /plan is never replaced). v39 (1 Dec 2026, /combo_plan is FROZEN: the plan is made once after 16:15 (after the carry scan) and shown unchanged until the next trading day's freeze; /combo_plan?live=1 = live view, ?refreeze=1 = make it again now). v38 (1 Dec 2026, /combo_plan also lists the day's missed signals (LATE) and the carried-over STRONG BUY list). v37 (1 Dec 2026, new page /combo_plan: the PLAN of the CONFIRMED signals (first volume candle, combo buy, strong buy) for the next trading day, strongest first; read-only, no order). v36 (1 Dec 2026, the table header row stays visible (sticky, below the top bar) while scrolling on /combo_early, /combo_missed, /combo_carry and /early_follow). v35 (1 Dec 2026, the titles of the 5-minute alerts now say so: FIRST VOLUME CANDLE BUY (5-min), EARLY COMBO BUY (5-min), EARLY STRONG BUY (5-min) / 5-MIN, first volume candle forming (5-min)). v34 (1 Dec 2026, the FIRST VOLUME CANDLE look is separate from the 10-minute spurt list again: it uses 5-minute candles only and does not look at the early spurt list first). v33 (1 Dec 2026, FIRST VOLUME CANDLE alerts came up to 10 minutes late: a stock was looked at only ONCE per 5-minute candle, also when Dhan had no data for it yet, and the list was only the top 60 by turnover. Now: stocks on the early spurt list are looked at first, the turnover list is 120 before 09:40, and a stock without today's data is looked at again on the next look). v32 (1 Dec 2026, the MISSED signals have their own page /combo_missed (+ /combo_missed.csv); they no longer appear in the /combo_early list or its CSV). v31 (1 Dec 2026, missed signals whose price has already reached T1 or touched the SL are left out). v30 (1 Dec 2026, ALERT RELAY: POST /alert_relay lets the Dhan bridge and the F&O scanner send their alerts through the scanner's own routes (/alerts page, Telegram, own phone push), tagged [BRIDGE] / [F&O]). v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
+VERSION: v48 (2 Dec 2026, /top_traded.txt?part=1 and ?part=2 = ranks 1-500 and 501-1000 (a TradingView watchlist holds 500). v47 (2 Dec 2026, MOST TRADED 1000: the scan after 15:45 saves the 1000 stocks with the highest average daily traded value (no extra download); downloads /top_traded.csv and /top_traded.txt (NSE:SYMBOL list to import into a TradingView watchlist), linked on /combo_early. v46 (2 Dec 2026, /combo_early shows the FIRST VOLUME CANDLE list: every stock looked at today, why it is on the list (own avg multiple / turnover / shares / screen) and the result (waiting / checked / SIGNAL). v45 (2 Dec 2026, FIRST VOLUME CANDLE: after the close the all-stock scan saves each stock OWN average volume (last 50 candles) to results/fv_avg50.json (no extra download); next morning, before 09:40, every stock whose day volume is >= 6x its own average is looked at - price-neutral, no turnover; the v44 lists stay as the back-up. v44 (2 Dec 2026, FIRST VOLUME CANDLE: before 09:40 the stocks looked at are the top 120 by turnover PLUS the top 150 by shares traded (price-neutral, so cheaper stocks with a real 10x spurt are no longer hidden behind expensive ones); downloads per look 15 -> 30). v43 (1 Dec 2026, fix: saving the ticked stocks on /combo_plan failed (the re module was not imported in plan_save)). v42 (1 Dec 2026, /combo_plan is a FORM: tick boxes + editable entry / SL / qty / targets; only the ticked stocks are saved into the order watcher (nothing is loaded automatically any more)). v41 (1 Dec 2026, the frozen plan leaves out confirmed signals whose price has already reached T1 or touched the SL later the same day (same test as the missed list); the page names them). v40 (1 Dec 2026, the frozen /combo_plan is loaded into the existing order WATCHER (plan_page): next trading day it follows the stocks on closed 5-minute candles and sends the order to the bridge when the entry breaks (same checks as /plan; planned flag; bridge rules + scanner-auto switch apply). Max 12 stocks, strongest first. A hand-typed /plan is never replaced). v39 (1 Dec 2026, /combo_plan is FROZEN: the plan is made once after 16:15 (after the carry scan) and shown unchanged until the next trading day's freeze; /combo_plan?live=1 = live view, ?refreeze=1 = make it again now). v38 (1 Dec 2026, /combo_plan also lists the day's missed signals (LATE) and the carried-over STRONG BUY list). v37 (1 Dec 2026, new page /combo_plan: the PLAN of the CONFIRMED signals (first volume candle, combo buy, strong buy) for the next trading day, strongest first; read-only, no order). v36 (1 Dec 2026, the table header row stays visible (sticky, below the top bar) while scrolling on /combo_early, /combo_missed, /combo_carry and /early_follow). v35 (1 Dec 2026, the titles of the 5-minute alerts now say so: FIRST VOLUME CANDLE BUY (5-min), EARLY COMBO BUY (5-min), EARLY STRONG BUY (5-min) / 5-MIN, first volume candle forming (5-min)). v34 (1 Dec 2026, the FIRST VOLUME CANDLE look is separate from the 10-minute spurt list again: it uses 5-minute candles only and does not look at the early spurt list first). v33 (1 Dec 2026, FIRST VOLUME CANDLE alerts came up to 10 minutes late: a stock was looked at only ONCE per 5-minute candle, also when Dhan had no data for it yet, and the list was only the top 60 by turnover. Now: stocks on the early spurt list are looked at first, the turnover list is 120 before 09:40, and a stock without today's data is looked at again on the next look). v32 (1 Dec 2026, the MISSED signals have their own page /combo_missed (+ /combo_missed.csv); they no longer appear in the /combo_early list or its CSV). v31 (1 Dec 2026, missed signals whose price has already reached T1 or touched the SL are left out). v30 (1 Dec 2026, ALERT RELAY: POST /alert_relay lets the Dhan bridge and the F&O scanner send their alerts through the scanner's own routes (/alerts page, Telegram, own phone push), tagged [BRIDGE] / [F&O]). v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
 VERSION: v26 (1 Dec 2026, MISSED SIGNALS: the scan after 15:45 (and the morning catch-up) now also checks every stock's FIRST VOLUME CANDLE of the day and every COMBO BUY with the same rules as the live alerts and adds the ones the live look missed to the records / CSV with status LATE (no alert, no bridge order) - only those whose price at the candle close was within +/-0.5% of the entry; the CSV follow-up columns are filled for them as for the others) = v25 (1 Dec 2026, the page /alerts_phone starts like the other pages (<html><head><meta viewport>, no doctype / charset meta) because the scanner's top bar was shown as text on it) = v24 (1 Dec 2026, OWN phone alerts (web push): page /alerts_phone, every ntfy alert is also pushed to the registered Android phones; keys on the persistent disk; needs pywebpush in requirements.txt) = v23 (1 Dec 2026, new phone heads-up 'EARLY: FIRST VOLUME CANDLE FORMING' while the 5-minute candle is still forming (volume already >= 10x, green, closing near its high, above the SMAs): PREPARE ONLY, the buy stays the 'FIRST VOLUME CANDLE BUY' after the close) = v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
@@ -1242,6 +1242,7 @@ def carry_scan(now=None, fetch=None, universe=None):
     _carry.update(running=True, done=0, total=0, msg="scanning")
     _late_acc = []
     _avg_acc = {}
+    _top_acc = {}
     try:
         from concurrent.futures import ThreadPoolExecutor
         now = now or _now()
@@ -1267,6 +1268,9 @@ def carry_scan(now=None, fetch=None, universe=None):
                         _avg_acc[sym] = (d.index[-1].strftime("%Y-%m-%d"), float(_vv.mean()))
                 except Exception:
                     pass
+                _tc = top_traded_calc(d)                                    # v47: the same candles, for the most-traded list
+                if _tc:
+                    _top_acc[sym] = _tc
                 try:
                     _ld, _li = late_signals(d, sym, sid)                    # v26: no extra download - the same candles
                     if _li:
@@ -1285,6 +1289,7 @@ def carry_scan(now=None, fetch=None, universe=None):
             return
         sess = max(x[2] for x in rows).strftime("%Y-%m-%d")                     # the last session in the data
         fv_avg_store(sess, _avg_acc)
+        top_traded_store(sess, _top_acc)
         items = []
         for sym, sid, last, r in rows:
             if last.strftime("%Y-%m-%d") != sess or r["last_strong_ago"] is None or r["last_strong_ago"] > COMBO_SEQ_N - 1:
@@ -1791,6 +1796,11 @@ def _fvl_mark(day, sym, state):
 
 def fvlist_html(show):
     """v46: today's first volume list - every stock looked at, why it is on the list, and what the look found. Never raises."""
+    return ("<p style='color:#9fb0c0'>Most traded 1000 stocks (average daily traded value, built after 15:45): <a href='/top_traded.csv' target='_blank' rel='noopener' style='color:#8ab4f8'>CSV</a> &middot; "
+            "TradingView watchlist files (.txt, 500 each): <a href='/top_traded.txt?part=1' target='_blank' rel='noopener' style='color:#8ab4f8'>ranks 1-500</a> &middot; <a href='/top_traded.txt?part=2' target='_blank' rel='noopener' style='color:#8ab4f8'>ranks 501-1000</a></p>") + _fvlist_body(show)
+
+
+def _fvlist_body(show):
     try:
         if _fvlist["day"] != show or not _fvlist["rows"]:
             return "<p style='color:#9fb0c0'>First volume candle list: nothing looked at yet today (it starts at 09:20).</p>"
@@ -1803,6 +1813,68 @@ def fvlist_html(show):
                 "<div class=tw><table><tr><th>Stock</th><th>Why it is on the list</th><th>Result</th><th>Time</th></tr>%s</table></div></details>") % (len(rows), n_sig, body)
     except Exception:
         return ""
+
+
+TOP_PATH = os.path.join(sw.RESULTS_DIR, "top_traded.json")
+TOP_N = 1000
+
+
+def top_traded_calc(d):
+    """v47: (session day, average daily traded value in rupees, average daily volume, last close) from 5-minute candles d; the last day is left out when it is not complete. None when not enough data. Never raises."""
+    try:
+        if d is None or len(d) < 80:
+            return None
+        day = d.index.strftime("%Y-%m-%d")
+        t = (d["volume"].astype(float) * d["close"].astype(float)).groupby(day).sum()
+        v = d["volume"].astype(float).groupby(day).sum()
+        if d.index[-1].strftime("%H:%M") < "15:20":
+            t, v = t.iloc[:-1], v.iloc[:-1]
+        if len(t) < 2:
+            return None
+        return (d.index[-1].strftime("%Y-%m-%d"), float(t.mean()), float(v.mean()), float(d["close"].iloc[-1]))
+    except Exception:
+        return None
+
+
+def top_traded_store(sess, acc):
+    """v47: the TOP_N most traded stocks (average daily traded value over the days in the data) saved for /top_traded.csv and /top_traded.txt. No extra download. Never raises."""
+    try:
+        rows = sorted(((v[1], v[2], v[3], k) for k, v in acc.items() if v[0] == sess and v[1] > 0), reverse=True)[:TOP_N]
+        if len(rows) < 200:
+            return 0
+        tmp = TOP_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"sess": sess, "built": _now().strftime("%Y-%m-%d %H:%M"), "rows": [[k, round(t / 1e7, 2), int(v), round(p, 2)] for t, v, p, k in rows]}, f)
+        os.replace(tmp, TOP_PATH)
+        return len(rows)
+    except Exception as e:
+        log.warning("top traded list could not be stored: %s", e)
+        return 0
+
+
+def top_traded_load():
+    try:
+        with open(TOP_PATH) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def top_traded_csv():
+    a = top_traded_load()
+    if not a:
+        return None
+    return "Rank,Symbol,Avg daily traded value (Rs crore),Avg daily volume (shares),Last close,Session\n" + "".join(
+        "%d,%s,%s,%s,%s,%s\n" % (i, r[0], r[1], r[2], r[3], a["sess"]) for i, r in enumerate(a["rows"], 1))
+
+
+def top_traded_txt(part=0, size=500):
+    """part 0 = all; part 1, 2, ... = ranks 1-500, 501-1000, ... (a TradingView watchlist holds up to 500 symbols on the Essential plan)."""
+    a = top_traded_load()
+    if not a:
+        return None
+    rows = a["rows"] if part < 1 else a["rows"][(part - 1) * size: part * size]
+    return ",".join("NSE:" + r[0] for r in rows)
 
 
 FV_AVG_PATH = os.path.join(sw.RESULTS_DIR, "fv_avg50.json")
@@ -2596,6 +2668,22 @@ def register(app, admin_check=None):
     def _mcsv():
         return Response(combo_csv(late=True), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=combo_missed_all_days_%s.csv" % _now().strftime("%d-%m-%Y")})
 
+    def _topcsv():
+        t = top_traded_csv()
+        if t is None:
+            return "The most-traded list is built by the scan after 15:45 - not ready yet.", 404
+        return Response(t, mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=top_traded_%s.csv" % _now().strftime("%d-%m-%Y")})
+
+    def _toptxt():
+        try:
+            pt = int(request.args.get("part", "0"))
+        except Exception:
+            pt = 0
+        t = top_traded_txt(pt)
+        if t is None:
+            return "The most-traded list is built by the scan after 15:45 - not ready yet.", 404
+        return Response(t, mimetype="text/plain", headers={"Content-Disposition": "attachment; filename=top_traded_tradingview%s_%s.txt" % (("_part" + str(pt)) if pt else "", _now().strftime("%d-%m-%Y"))})
+
     def _crun():
         if not _carry["running"]:
             threading.Thread(target=carry_scan, daemon=True, name="combo-carry").start()
@@ -2657,6 +2745,8 @@ def register(app, admin_check=None):
     app.add_url_rule("/combo_plan", "combo_plan_page", _plan, methods=["GET"])
     app.add_url_rule("/combo_plan/save", "combo_plan_save", _plansave, methods=["POST"])
     app.add_url_rule("/combo_missed", "combo_missed_page", _mpage, methods=["GET"])
+    app.add_url_rule("/top_traded.csv", "top_traded_csv", _topcsv, methods=["GET"])
+    app.add_url_rule("/top_traded.txt", "top_traded_txt", _toptxt, methods=["GET"])
     app.add_url_rule("/combo_missed.csv", "combo_missed_csv", _mcsv, methods=["GET"])
     app.add_url_rule("/combo_carry_run", "combo_carry_run", _crun, methods=["GET"])
     app.add_url_rule("/early_follow", "early_follow_page", _page, methods=["GET"])
