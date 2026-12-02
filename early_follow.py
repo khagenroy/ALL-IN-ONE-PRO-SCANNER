@@ -1,5 +1,5 @@
 """
-VERSION: v43 (1 Dec 2026, fix: saving the ticked stocks on /combo_plan failed (the re module was not imported in plan_save)). v42 (1 Dec 2026, /combo_plan is a FORM: tick boxes + editable entry / SL / qty / targets; only the ticked stocks are saved into the order watcher (nothing is loaded automatically any more)). v41 (1 Dec 2026, the frozen plan leaves out confirmed signals whose price has already reached T1 or touched the SL later the same day (same test as the missed list); the page names them). v40 (1 Dec 2026, the frozen /combo_plan is loaded into the existing order WATCHER (plan_page): next trading day it follows the stocks on closed 5-minute candles and sends the order to the bridge when the entry breaks (same checks as /plan; planned flag; bridge rules + scanner-auto switch apply). Max 12 stocks, strongest first. A hand-typed /plan is never replaced). v39 (1 Dec 2026, /combo_plan is FROZEN: the plan is made once after 16:15 (after the carry scan) and shown unchanged until the next trading day's freeze; /combo_plan?live=1 = live view, ?refreeze=1 = make it again now). v38 (1 Dec 2026, /combo_plan also lists the day's missed signals (LATE) and the carried-over STRONG BUY list). v37 (1 Dec 2026, new page /combo_plan: the PLAN of the CONFIRMED signals (first volume candle, combo buy, strong buy) for the next trading day, strongest first; read-only, no order). v36 (1 Dec 2026, the table header row stays visible (sticky, below the top bar) while scrolling on /combo_early, /combo_missed, /combo_carry and /early_follow). v35 (1 Dec 2026, the titles of the 5-minute alerts now say so: FIRST VOLUME CANDLE BUY (5-min), EARLY COMBO BUY (5-min), EARLY STRONG BUY (5-min) / 5-MIN, first volume candle forming (5-min)). v34 (1 Dec 2026, the FIRST VOLUME CANDLE look is separate from the 10-minute spurt list again: it uses 5-minute candles only and does not look at the early spurt list first). v33 (1 Dec 2026, FIRST VOLUME CANDLE alerts came up to 10 minutes late: a stock was looked at only ONCE per 5-minute candle, also when Dhan had no data for it yet, and the list was only the top 60 by turnover. Now: stocks on the early spurt list are looked at first, the turnover list is 120 before 09:40, and a stock without today's data is looked at again on the next look). v32 (1 Dec 2026, the MISSED signals have their own page /combo_missed (+ /combo_missed.csv); they no longer appear in the /combo_early list or its CSV). v31 (1 Dec 2026, missed signals whose price has already reached T1 or touched the SL are left out). v30 (1 Dec 2026, ALERT RELAY: POST /alert_relay lets the Dhan bridge and the F&O scanner send their alerts through the scanner's own routes (/alerts page, Telegram, own phone push), tagged [BRIDGE] / [F&O]). v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
+VERSION: v46 (2 Dec 2026, /combo_early shows the FIRST VOLUME CANDLE list: every stock looked at today, why it is on the list (own avg multiple / turnover / shares / screen) and the result (waiting / checked / SIGNAL). v45 (2 Dec 2026, FIRST VOLUME CANDLE: after the close the all-stock scan saves each stock OWN average volume (last 50 candles) to results/fv_avg50.json (no extra download); next morning, before 09:40, every stock whose day volume is >= 6x its own average is looked at - price-neutral, no turnover; the v44 lists stay as the back-up. v44 (2 Dec 2026, FIRST VOLUME CANDLE: before 09:40 the stocks looked at are the top 120 by turnover PLUS the top 150 by shares traded (price-neutral, so cheaper stocks with a real 10x spurt are no longer hidden behind expensive ones); downloads per look 15 -> 30). v43 (1 Dec 2026, fix: saving the ticked stocks on /combo_plan failed (the re module was not imported in plan_save)). v42 (1 Dec 2026, /combo_plan is a FORM: tick boxes + editable entry / SL / qty / targets; only the ticked stocks are saved into the order watcher (nothing is loaded automatically any more)). v41 (1 Dec 2026, the frozen plan leaves out confirmed signals whose price has already reached T1 or touched the SL later the same day (same test as the missed list); the page names them). v40 (1 Dec 2026, the frozen /combo_plan is loaded into the existing order WATCHER (plan_page): next trading day it follows the stocks on closed 5-minute candles and sends the order to the bridge when the entry breaks (same checks as /plan; planned flag; bridge rules + scanner-auto switch apply). Max 12 stocks, strongest first. A hand-typed /plan is never replaced). v39 (1 Dec 2026, /combo_plan is FROZEN: the plan is made once after 16:15 (after the carry scan) and shown unchanged until the next trading day's freeze; /combo_plan?live=1 = live view, ?refreeze=1 = make it again now). v38 (1 Dec 2026, /combo_plan also lists the day's missed signals (LATE) and the carried-over STRONG BUY list). v37 (1 Dec 2026, new page /combo_plan: the PLAN of the CONFIRMED signals (first volume candle, combo buy, strong buy) for the next trading day, strongest first; read-only, no order). v36 (1 Dec 2026, the table header row stays visible (sticky, below the top bar) while scrolling on /combo_early, /combo_missed, /combo_carry and /early_follow). v35 (1 Dec 2026, the titles of the 5-minute alerts now say so: FIRST VOLUME CANDLE BUY (5-min), EARLY COMBO BUY (5-min), EARLY STRONG BUY (5-min) / 5-MIN, first volume candle forming (5-min)). v34 (1 Dec 2026, the FIRST VOLUME CANDLE look is separate from the 10-minute spurt list again: it uses 5-minute candles only and does not look at the early spurt list first). v33 (1 Dec 2026, FIRST VOLUME CANDLE alerts came up to 10 minutes late: a stock was looked at only ONCE per 5-minute candle, also when Dhan had no data for it yet, and the list was only the top 60 by turnover. Now: stocks on the early spurt list are looked at first, the turnover list is 120 before 09:40, and a stock without today's data is looked at again on the next look). v32 (1 Dec 2026, the MISSED signals have their own page /combo_missed (+ /combo_missed.csv); they no longer appear in the /combo_early list or its CSV). v31 (1 Dec 2026, missed signals whose price has already reached T1 or touched the SL are left out). v30 (1 Dec 2026, ALERT RELAY: POST /alert_relay lets the Dhan bridge and the F&O scanner send their alerts through the scanner's own routes (/alerts page, Telegram, own phone push), tagged [BRIDGE] / [F&O]). v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
 VERSION: v26 (1 Dec 2026, MISSED SIGNALS: the scan after 15:45 (and the morning catch-up) now also checks every stock's FIRST VOLUME CANDLE of the day and every COMBO BUY with the same rules as the live alerts and adds the ones the live look missed to the records / CSV with status LATE (no alert, no bridge order) - only those whose price at the candle close was within +/-0.5% of the entry; the CSV follow-up columns are filled for them as for the others) = v25 (1 Dec 2026, the page /alerts_phone starts like the other pages (<html><head><meta viewport>, no doctype / charset meta) because the scanner's top bar was shown as text on it) = v24 (1 Dec 2026, OWN phone alerts (web push): page /alerts_phone, every ntfy alert is also pushed to the registered Android phones; keys on the persistent disk; needs pywebpush in requirements.txt) = v23 (1 Dec 2026, new phone heads-up 'EARLY: FIRST VOLUME CANDLE FORMING' while the 5-minute candle is still forming (volume already >= 10x, green, closing near its high, above the SMAs): PREPARE ONLY, the buy stays the 'FIRST VOLUME CANDLE BUY' after the close) = v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
@@ -1241,6 +1241,7 @@ def carry_scan(now=None, fetch=None, universe=None):
         return
     _carry.update(running=True, done=0, total=0, msg="scanning")
     _late_acc = []
+    _avg_acc = {}
     try:
         from concurrent.futures import ThreadPoolExecutor
         now = now or _now()
@@ -1261,6 +1262,12 @@ def carry_scan(now=None, fetch=None, universe=None):
                     return None
                 r = combo_eval(d)
                 try:
+                    _vv = d["volume"].to_numpy(float)[-50:]                 # v45: the own average volume of the last 50 candles, kept for tomorrow's first volume look
+                    if len(_vv) == 50:
+                        _avg_acc[sym] = (d.index[-1].strftime("%Y-%m-%d"), float(_vv.mean()))
+                except Exception:
+                    pass
+                try:
                     _ld, _li = late_signals(d, sym, sid)                    # v26: no extra download - the same candles
                     if _li:
                         _late_acc.extend((_ld, x) for x in _li)
@@ -1277,6 +1284,7 @@ def carry_scan(now=None, fetch=None, universe=None):
             _carry["msg"] = "no data"
             return
         sess = max(x[2] for x in rows).strftime("%Y-%m-%d")                     # the last session in the data
+        fv_avg_store(sess, _avg_acc)
         items = []
         for sym, sid, last, r in rows:
             if last.strftime("%Y-%m-%d") != sess or r["last_strong_ago"] is None or r["last_strong_ago"] > COMBO_SEQ_N - 1:
@@ -1653,8 +1661,9 @@ FV_CLOSE_PCT = 60.0
 FV_FROM = (9, 20)                      # the first 5-minute candle closes at 09:20
 FV_TO = (11, 0)
 FV_MAX_AGE_MIN = 12                    # a first volume candle older than this (minutes since it closed) is no longer alerted
+FV_TOP_VOLUME = 150                    # v44: ALSO the stocks with the most SHARES traded so far (a Rs 600 stock needs 6x the shares of a Rs 4000 stock for the same turnover, so turnover alone hid the cheaper spurts)
 FV_TOP_TURNOVER = 120                  # before 09:40: the biggest turnover stocks are looked at (v33: 60 -> 120; v34: 5-minute candles only, the 10-minute early spurt list is NOT used here)
-FV_MAX_FETCH = 15                      # stock downloads per look (a look every 20 s)
+FV_MAX_FETCH = 30                      # stock downloads per look (a look every 20 s)
 FV_MAX_ALERTS = 30
 _fvdone = {}                           # (symbol, 5-min slot) -> looked at
 _fvstat = {"at": "-", "cands": 0, "done": 0, "alerts": 0}
@@ -1764,6 +1773,73 @@ def _fvwarn_send(rows):
     threading.Thread(target=_go, daemon=True, name="fv-warn").start()
 
 
+_fvlist = {"day": "", "rows": {}}      # v46: the stocks the first volume look has on its list today: {symbol: {"why": ..., "state": ...}}
+
+
+def _fvl_add(day, sym, why):
+    if _fvlist["day"] != day:
+        _fvlist["day"] = day
+        _fvlist["rows"] = {}
+    _fvlist["rows"].setdefault(sym, {"why": why, "state": "waiting", "t": "-"})
+
+
+def _fvl_mark(day, sym, state):
+    if _fvlist["day"] == day and sym in _fvlist["rows"]:
+        _fvlist["rows"][sym]["state"] = state
+        _fvlist["rows"][sym]["t"] = _now().strftime("%H:%M:%S")
+
+
+def fvlist_html(show):
+    """v46: today's first volume list - every stock looked at, why it is on the list, and what the look found. Never raises."""
+    try:
+        if _fvlist["day"] != show or not _fvlist["rows"]:
+            return "<p style='color:#9fb0c0'>First volume candle list: nothing looked at yet today (it starts at 09:20).</p>"
+        rk = {"SIGNAL": 0, "checked": 1, "waiting": 2}
+        rows = sorted(_fvlist["rows"].items(), key=lambda kv: (rk.get(kv[1]["state"], 3), kv[0]))
+        n_sig = sum(1 for _s, v in rows if v["state"] == "SIGNAL")
+        body = "".join("<tr><td><b>%s</b></td><td>%s</td><td style='color:%s'><b>%s</b></td><td>%s</td></tr>" % (
+            _tv(sym), html.escape(v["why"]), "#7be08a" if v["state"] == "SIGNAL" else "#e6edf3", html.escape(v["state"]), v["t"]) for sym, v in rows[:400])
+        return ("<details><summary style='cursor:pointer;color:#8ab4f8'>First volume candle list: %d stocks looked at today, %d signal(s). 'own avg' = day volume so far as a multiple of the stock's own 50-candle average. Click to open.</summary>"
+                "<div class=tw><table><tr><th>Stock</th><th>Why it is on the list</th><th>Result</th><th>Time</th></tr>%s</table></div></details>") % (len(rows), n_sig, body)
+    except Exception:
+        return ""
+
+
+FV_AVG_PATH = os.path.join(sw.RESULTS_DIR, "fv_avg50.json")
+FV_AVG_RATIO = 6.0                     # v45: before 09:40 a stock is looked at when its day volume so far is >= this x its OWN 50-candle average (saved after the close; 6 is looser than the 10x rule on purpose)
+FV_AVG_MAX = 150
+_fvavg_cache = {"mt": None, "sess": None, "avg": {}}
+
+
+def fv_avg_store(sess, acc):
+    """v45: after the close the all-stock scan already has every stock candles: keep each stock average volume of its LAST 50 candles of the session (= what its 09:15 candle is compared with tomorrow). No extra download. Never raises."""
+    try:
+        avg = {k: round(v[1], 1) for k, v in acc.items() if v[0] == sess and v[1] > 0}
+        if len(avg) < 200:
+            return 0
+        tmp = FV_AVG_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"sess": sess, "built": _now().strftime("%Y-%m-%d %H:%M"), "avg": avg}, f)
+        os.replace(tmp, FV_AVG_PATH)
+        return len(avg)
+    except Exception as e:
+        log.warning("first volume averages could not be stored: %s", e)
+        return 0
+
+
+def fv_avg_load(today):
+    """v45: {symbol: average volume of the last 50 candles of the last session} when the saved file is from a session BEFORE today, else {}. Never raises."""
+    try:
+        mt = os.path.getmtime(FV_AVG_PATH)
+        if _fvavg_cache["mt"] != mt:
+            with open(FV_AVG_PATH) as f:
+                a = json.load(f)
+            _fvavg_cache.update(mt=mt, sess=a.get("sess"), avg=a.get("avg") or {})
+        return _fvavg_cache["avg"] if _fvavg_cache["sess"] and _fvavg_cache["sess"] < today else {}
+    except Exception:
+        return {}
+
+
 def _fv_candidates(now):
     out, seen = [], set()
     try:
@@ -1773,20 +1849,42 @@ def _fv_candidates(now):
         snaps = list(sp._early.get("snaps") or [])
         if mins < 9 * 60 + 40 and snaps and sp._early.get("date") == now.strftime("%Y-%m-%d"):
             q = snaps[-1][1]
+            av = fv_avg_load(now.strftime("%Y-%m-%d"))
+            if av:                                                   # v45: every stock judged against its OWN average volume (price-neutral), no turnover
+                ra = []
+                for sym, (px, vol) in q.items():
+                    a = av.get(sym)
+                    if a and sym in uni and px >= sp.MIN_PRICE and vol >= FV_AVG_RATIO * a and not sp._thin_now(sym):
+                        ra.append((vol / a, sym))
+                ra.sort(reverse=True)
+                for _r, sym in ra[:FV_AVG_MAX]:
+                    seen.add(sym)
+                    out.append((sym, str(uni[sym])))
+                    _fvl_add(now.strftime("%Y-%m-%d"), sym, "own avg %.1fx" % _r)
             rk = []
             for sym, (px, vol) in q.items():
                 if sym in uni and px >= sp.MIN_PRICE and vol > 0 and not sp._thin_now(sym):
                     rk.append((px * vol, sym))
             rk.sort(reverse=True)
             for _t, sym in rk[:FV_TOP_TURNOVER]:
+                if sym in seen:
+                    continue
                 seen.add(sym)
                 out.append((sym, str(uni[sym])))
+                _fvl_add(now.strftime("%Y-%m-%d"), sym, "top turnover")
+            rv = sorted(((vol, sym) for sym, (px, vol) in q.items() if sym in uni and px >= sp.MIN_PRICE and vol > 0 and not sp._thin_now(sym)), reverse=True)
+            for _v, sym in rv[:FV_TOP_VOLUME]:                       # v44: busiest by SHARES too (price-neutral)
+                if sym not in seen:
+                    seen.add(sym)
+                    out.append((sym, str(uni[sym])))
+                    _fvl_add(now.strftime("%Y-%m-%d"), sym, "top shares traded")
     except Exception as e:
         log.warning("first volume candle: turnover list failed: %s", e)
     for sym, sid, _r in screen_candidates(now):
         if sym not in seen:
             seen.add(sym)
             out.append((sym, sid))
+            _fvl_add(now.strftime("%Y-%m-%d"), sym, "price/volume screen")
     return out
 
 
@@ -1821,6 +1919,8 @@ def fv_tick(now=None, fetch=None, candidates=None, send_fn=None, warn_fn=None):
             done_n += 1
             _fvstat["done"] = done_n
             d = fetch(sid)
+            if not mid:
+                _fvl_mark(day, sym, "checked")
             if d is None or len(d) == 0:
                 _fvdone.pop(key, None)                                  # v33: no data yet (Dhan lags at the open): look again next time, not only in the next candle
                 continue
@@ -1858,6 +1958,7 @@ def fv_tick(now=None, fetch=None, candidates=None, send_fn=None, warn_fn=None):
                     continue
                 items.append(it)
             new += 1
+            _fvl_mark(day, sym, "SIGNAL")
             _fvstat["alerts"] += 1
             log.info("first volume candle: %s %.0fx  entry %.2f sl %.2f", sym, r["vx"], ent, sl)
             send_fn(it)
@@ -2160,6 +2261,7 @@ def combo_html(day=None, late=False):
             _CSS, show, _now().strftime("%H:%M:%S"), _hl, chips or "-",
             ("<div class=tw><table><tr><th>Candle</th><th>Found</th><th>Stock</th><th>Type</th><th>Status</th><th>Signal</th><th>Price at candle close</th><th>Entry (high)</th><th>SL</th>"
              "<th>Risk</th><th>Qty (risk Rs 2000)</th><th>T1 / T2 / T3</th><th>Volume x</th><th>Candle close</th><th>Note</th></tr>" + rows + "</table></div>") if rows else "<p>No missed signal on this day.</p>")
+    carry_html = fvlist_html(show) + carry_html
     return ("<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='20'><title>Early combo buy</title>%s</head><body>"
             "<h2>EARLY COMBO BUY &mdash; %s</h2><p style='color:#9fb0c0'>early_follow v26 &middot; <a href='/combo_carry' target='_blank' rel='noopener' style='color:#8ab4f8'>Carried-over STRONG BUY list (own page)</a> &middot; SPURT COMBO: a CONSOL BOX STRONG BUY first, then within %d five-minute candles a VS+SMA or SPURT TREND signal. "
             "Alert comes while the 5-minute candle is STILL FORMING; after it closes the row becomes CONFIRMED or FADED. Looked at: ALL stocks through the quick price/volume screen, plus the carried-over STRONG BUYs and today's early spurt list. "
