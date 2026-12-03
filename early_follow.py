@@ -1,5 +1,5 @@
 """
-VERSION: v53 (3 Dec 2026, the separate STRONG BUY ALERT is back to its old level (box breakout volume 1.5x, every alert as before); only the AUTO-TRADE of a STRONG BUY needs the breakout candle volume >= STRONG_TRADE_MULT = 5x the 50-candle average (checked at the candle close; weaker ones stay alert-only). v52 (replaced by v53: the alert itself was raised to 5x). v51 (3 Dec 2026, STRONG BUY also auto-trades: a CONFIRMED STRONG BUY is sent to the bridge as type STRONG_BUY, 1 share, the same way as COMBO BUY (waits for the price to break the signal high, same checks); needs the bridge app.py that knows STRONG_BUY). v50 (3 Dec 2026, ONLY STRONG BUY / COMBO BUY / FIRST VOLUME may auto-trade: the older ALL IN ONE PRO scanner auto-trade (SWEEP, OB MITIGATION, VS SELL, VS BUY, SPURT BUY, SPURT SELL -> bridge via scanner_trade.py) is switched off here at start-up (ONLY_THREE_AUTO = True); no other file needs replacing). v49 (2 Dec 2026, CSV of the carried-over STRONG BUY list: /combo_carry.csv (link on /combo_carry), file name carries the date). v48 (2 Dec 2026, /top_traded.txt?part=1 and ?part=2 = ranks 1-500 and 501-1000 (a TradingView watchlist holds 500). v47 (2 Dec 2026, MOST TRADED 1000: the scan after 15:45 saves the 1000 stocks with the highest average daily traded value (no extra download); downloads /top_traded.csv and /top_traded.txt (NSE:SYMBOL list to import into a TradingView watchlist), linked on /combo_early. v46 (2 Dec 2026, /combo_early shows the FIRST VOLUME CANDLE list: every stock looked at today, why it is on the list (own avg multiple / turnover / shares / screen) and the result (waiting / checked / SIGNAL). v45 (2 Dec 2026, FIRST VOLUME CANDLE: after the close the all-stock scan saves each stock OWN average volume (last 50 candles) to results/fv_avg50.json (no extra download); next morning, before 09:40, every stock whose day volume is >= 6x its own average is looked at - price-neutral, no turnover; the v44 lists stay as the back-up. v44 (2 Dec 2026, FIRST VOLUME CANDLE: before 09:40 the stocks looked at are the top 120 by turnover PLUS the top 150 by shares traded (price-neutral, so cheaper stocks with a real 10x spurt are no longer hidden behind expensive ones); downloads per look 15 -> 30). v43 (1 Dec 2026, fix: saving the ticked stocks on /combo_plan failed (the re module was not imported in plan_save)). v42 (1 Dec 2026, /combo_plan is a FORM: tick boxes + editable entry / SL / qty / targets; only the ticked stocks are saved into the order watcher (nothing is loaded automatically any more)). v41 (1 Dec 2026, the frozen plan leaves out confirmed signals whose price has already reached T1 or touched the SL later the same day (same test as the missed list); the page names them). v40 (1 Dec 2026, the frozen /combo_plan is loaded into the existing order WATCHER (plan_page): next trading day it follows the stocks on closed 5-minute candles and sends the order to the bridge when the entry breaks (same checks as /plan; planned flag; bridge rules + scanner-auto switch apply). Max 12 stocks, strongest first. A hand-typed /plan is never replaced). v39 (1 Dec 2026, /combo_plan is FROZEN: the plan is made once after 16:15 (after the carry scan) and shown unchanged until the next trading day's freeze; /combo_plan?live=1 = live view, ?refreeze=1 = make it again now). v38 (1 Dec 2026, /combo_plan also lists the day's missed signals (LATE) and the carried-over STRONG BUY list). v37 (1 Dec 2026, new page /combo_plan: the PLAN of the CONFIRMED signals (first volume candle, combo buy, strong buy) for the next trading day, strongest first; read-only, no order). v36 (1 Dec 2026, the table header row stays visible (sticky, below the top bar) while scrolling on /combo_early, /combo_missed, /combo_carry and /early_follow). v35 (1 Dec 2026, the titles of the 5-minute alerts now say so: FIRST VOLUME CANDLE BUY (5-min), EARLY COMBO BUY (5-min), EARLY STRONG BUY (5-min) / 5-MIN, first volume candle forming (5-min)). v34 (1 Dec 2026, the FIRST VOLUME CANDLE look is separate from the 10-minute spurt list again: it uses 5-minute candles only and does not look at the early spurt list first). v33 (1 Dec 2026, FIRST VOLUME CANDLE alerts came up to 10 minutes late: a stock was looked at only ONCE per 5-minute candle, also when Dhan had no data for it yet, and the list was only the top 60 by turnover. Now: stocks on the early spurt list are looked at first, the turnover list is 120 before 09:40, and a stock without today's data is looked at again on the next look). v32 (1 Dec 2026, the MISSED signals have their own page /combo_missed (+ /combo_missed.csv); they no longer appear in the /combo_early list or its CSV). v31 (1 Dec 2026, missed signals whose price has already reached T1 or touched the SL are left out). v30 (1 Dec 2026, ALERT RELAY: POST /alert_relay lets the Dhan bridge and the F&O scanner send their alerts through the scanner's own routes (/alerts page, Telegram, own phone push), tagged [BRIDGE] / [F&O]). v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
+VERSION: v55 (3 Dec 2026, the TREND CHECK data (daily + weekly SMA 21 rising yes/no) is now built at NIGHT: after the 15:45 all-stock scan, the same run downloads every stock's daily history (about 2 requests/s, no disk cache, only the yes/no is kept) and saves results/trend_sma21.json; the next morning the order check is an instant lookup, with the live download only as a back-up for a stock that is not in the file). VERSION: v54 (3 Dec 2026, TREND CHECK before an order goes to the bridge: the SMA 21 must be RISING on the DAILY chart and on the WEEKLY chart (this value above the one before), otherwise the order is not sent (row note 'not sent: daily/weekly SMA 21 not rising'); applies to FIRST VOLUME, COMBO BUY and STRONG BUY; alerts are not changed; FW_TREND_ON / FW_TREND_SMA below). VERSION: v53 (3 Dec 2026, the separate STRONG BUY ALERT is back to its old level (box breakout volume 1.5x, every alert as before); only the AUTO-TRADE of a STRONG BUY needs the breakout candle volume >= STRONG_TRADE_MULT = 5x the 50-candle average (checked at the candle close; weaker ones stay alert-only). v52 (replaced by v53: the alert itself was raised to 5x). v51 (3 Dec 2026, STRONG BUY also auto-trades: a CONFIRMED STRONG BUY is sent to the bridge as type STRONG_BUY, 1 share, the same way as COMBO BUY (waits for the price to break the signal high, same checks); needs the bridge app.py that knows STRONG_BUY). v50 (3 Dec 2026, ONLY STRONG BUY / COMBO BUY / FIRST VOLUME may auto-trade: the older ALL IN ONE PRO scanner auto-trade (SWEEP, OB MITIGATION, VS SELL, VS BUY, SPURT BUY, SPURT SELL -> bridge via scanner_trade.py) is switched off here at start-up (ONLY_THREE_AUTO = True); no other file needs replacing). v49 (2 Dec 2026, CSV of the carried-over STRONG BUY list: /combo_carry.csv (link on /combo_carry), file name carries the date). v48 (2 Dec 2026, /top_traded.txt?part=1 and ?part=2 = ranks 1-500 and 501-1000 (a TradingView watchlist holds 500). v47 (2 Dec 2026, MOST TRADED 1000: the scan after 15:45 saves the 1000 stocks with the highest average daily traded value (no extra download); downloads /top_traded.csv and /top_traded.txt (NSE:SYMBOL list to import into a TradingView watchlist), linked on /combo_early. v46 (2 Dec 2026, /combo_early shows the FIRST VOLUME CANDLE list: every stock looked at today, why it is on the list (own avg multiple / turnover / shares / screen) and the result (waiting / checked / SIGNAL). v45 (2 Dec 2026, FIRST VOLUME CANDLE: after the close the all-stock scan saves each stock OWN average volume (last 50 candles) to results/fv_avg50.json (no extra download); next morning, before 09:40, every stock whose day volume is >= 6x its own average is looked at - price-neutral, no turnover; the v44 lists stay as the back-up. v44 (2 Dec 2026, FIRST VOLUME CANDLE: before 09:40 the stocks looked at are the top 120 by turnover PLUS the top 150 by shares traded (price-neutral, so cheaper stocks with a real 10x spurt are no longer hidden behind expensive ones); downloads per look 15 -> 30). v43 (1 Dec 2026, fix: saving the ticked stocks on /combo_plan failed (the re module was not imported in plan_save)). v42 (1 Dec 2026, /combo_plan is a FORM: tick boxes + editable entry / SL / qty / targets; only the ticked stocks are saved into the order watcher (nothing is loaded automatically any more)). v41 (1 Dec 2026, the frozen plan leaves out confirmed signals whose price has already reached T1 or touched the SL later the same day (same test as the missed list); the page names them). v40 (1 Dec 2026, the frozen /combo_plan is loaded into the existing order WATCHER (plan_page): next trading day it follows the stocks on closed 5-minute candles and sends the order to the bridge when the entry breaks (same checks as /plan; planned flag; bridge rules + scanner-auto switch apply). Max 12 stocks, strongest first. A hand-typed /plan is never replaced). v39 (1 Dec 2026, /combo_plan is FROZEN: the plan is made once after 16:15 (after the carry scan) and shown unchanged until the next trading day's freeze; /combo_plan?live=1 = live view, ?refreeze=1 = make it again now). v38 (1 Dec 2026, /combo_plan also lists the day's missed signals (LATE) and the carried-over STRONG BUY list). v37 (1 Dec 2026, new page /combo_plan: the PLAN of the CONFIRMED signals (first volume candle, combo buy, strong buy) for the next trading day, strongest first; read-only, no order). v36 (1 Dec 2026, the table header row stays visible (sticky, below the top bar) while scrolling on /combo_early, /combo_missed, /combo_carry and /early_follow). v35 (1 Dec 2026, the titles of the 5-minute alerts now say so: FIRST VOLUME CANDLE BUY (5-min), EARLY COMBO BUY (5-min), EARLY STRONG BUY (5-min) / 5-MIN, first volume candle forming (5-min)). v34 (1 Dec 2026, the FIRST VOLUME CANDLE look is separate from the 10-minute spurt list again: it uses 5-minute candles only and does not look at the early spurt list first). v33 (1 Dec 2026, FIRST VOLUME CANDLE alerts came up to 10 minutes late: a stock was looked at only ONCE per 5-minute candle, also when Dhan had no data for it yet, and the list was only the top 60 by turnover. Now: stocks on the early spurt list are looked at first, the turnover list is 120 before 09:40, and a stock without today's data is looked at again on the next look). v32 (1 Dec 2026, the MISSED signals have their own page /combo_missed (+ /combo_missed.csv); they no longer appear in the /combo_early list or its CSV). v31 (1 Dec 2026, missed signals whose price has already reached T1 or touched the SL are left out). v30 (1 Dec 2026, ALERT RELAY: POST /alert_relay lets the Dhan bridge and the F&O scanner send their alerts through the scanner's own routes (/alerts page, Telegram, own phone push), tagged [BRIDGE] / [F&O]). v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
 VERSION: v26 (1 Dec 2026, MISSED SIGNALS: the scan after 15:45 (and the morning catch-up) now also checks every stock's FIRST VOLUME CANDLE of the day and every COMBO BUY with the same rules as the live alerts and adds the ones the live look missed to the records / CSV with status LATE (no alert, no bridge order) - only those whose price at the candle close was within +/-0.5% of the entry; the CSV follow-up columns are filled for them as for the others) = v25 (1 Dec 2026, the page /alerts_phone starts like the other pages (<html><head><meta viewport>, no doctype / charset meta) because the scanner's top bar was shown as text on it) = v24 (1 Dec 2026, OWN phone alerts (web push): page /alerts_phone, every ntfy alert is also pushed to the registered Android phones; keys on the persistent disk; needs pywebpush in requirements.txt) = v23 (1 Dec 2026, new phone heads-up 'EARLY: FIRST VOLUME CANDLE FORMING' while the 5-minute candle is still forming (volume already >= 10x, green, closing near its high, above the SMAs): PREPARE ONLY, the buy stays the 'FIRST VOLUME CANDLE BUY' after the close) = v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
 
@@ -1247,6 +1247,7 @@ def carry_scan(now=None, fetch=None, universe=None):
     try:
         from concurrent.futures import ThreadPoolExecutor
         now = now or _now()
+        _own_fetch = fetch is None                                                # v55: the trend download only in the real nightly run
         fetch = fetch or _cfetch
         if universe is None:
             import spurt10_live as sp
@@ -1318,6 +1319,14 @@ def carry_scan(now=None, fetch=None, universe=None):
             os.replace(CARRY_PATH + ".tmp", CARRY_PATH)
         _carry["msg"] = "done: %d stocks scanned, %d STRONG BUY(s) still valid for the next session (%s); %d missed signal(s) added to the records" % (len(rows), len(items), sess, _late_n)
         log.info("combo carry: %s", _carry["msg"])
+        try:
+            if not _own_fetch:
+                raise RuntimeError("test run")
+            _msg0 = _carry["msg"]
+            _tn = trend_scan(universe, sess)                                      # v55: the trend data for tomorrow's order check (slow, after the close)
+            _carry["msg"] = _msg0 + "; trend data (daily / weekly SMA %d): %d stocks" % (FW_TREND_SMA, _tn)
+        except Exception as e:
+            log.warning("trend data hook failed: %s", e)
     except Exception as e:
         _carry["msg"] = "failed: %s" % e
         log.warning("combo carry scan failed: %s", e)
@@ -2049,6 +2058,116 @@ def fv_tick(now=None, fetch=None, candidates=None, send_fn=None, warn_fn=None):
 #      nothing is traded. FIRST VOLUME CANDLE and COMBO BUY are watched as a STOP ENTRY: the order is sent when the price breaks ABOVE the signal candle's high (but not more than FW_MAX_ABOVE_PCT above it = never chase),
 #      not before; it is dropped if the price falls to the SL first, or after FW_WAIT_MIN minutes. The price comes from the quote reads already made every 2 minutes (no Dhan call).
 FW_ON = True
+TREND_PATH = os.path.join(sw.RESULTS_DIR, "trend_sma21.json")
+_trend_cache = {"mt": None, "sess": None, "rows": {}}
+
+
+def trend_calc(d, n=None):
+    """v55: (daily rising, weekly rising) as 1 / 0 for one stock's DAILY candles: the SMA n of the closes is above the value one bar before (daily bars; weekly bars built from the daily ones). 0 when the history is too short."""
+    import live_scanner as ls
+    n = n or FW_TREND_SMA
+    if d is None or len(d) < n + 2:
+        return 0, 0
+    sd = d["close"].astype(float).rolling(n).mean()
+    dup = int(bool(sd.iloc[-1] > sd.iloc[-2]))
+    w = ls.build_weekly_bars(d)
+    if w is None or len(w) < n + 2:
+        return dup, 0
+    sw_ = w["close"].astype(float).rolling(n).mean()
+    return dup, int(bool(sw_.iloc[-1] > sw_.iloc[-2]))
+
+
+def trend_scan(universe, sess):
+    """v55: after the close, one daily download per stock (slow, 2 workers) -> results/trend_sma21.json {symbol: [daily rising, weekly rising]}. Nothing is kept but the yes/no. Never raises."""
+    try:
+        import live_scanner as ls
+        from concurrent.futures import ThreadPoolExecutor
+        _carry.update(done=0, total=len(universe), msg="trend data (daily / weekly SMA %d)" % FW_TREND_SMA)
+
+        def one(t):
+            sym, sid = t
+            try:
+                _t = _now()
+                time.sleep(1.2 if 9 * 60 + 10 <= _t.hour * 60 + _t.minute <= 15 * 60 + 40 else 0.8)
+                d = ls.fetch_daily_history(str(sid), "NSE_EQ")
+                if d is None or len(d) == 0:
+                    return None
+                return sym, trend_calc(d)
+            except Exception:
+                return None
+            finally:
+                _carry["done"] += 1
+        with ThreadPoolExecutor(max_workers=CARRY_WORKERS) as ex:
+            got = [x for x in ex.map(one, universe) if x]
+        if len(got) < 200:
+            log.warning("trend data: only %d stocks read - not saved", len(got))
+            return 0
+        os.makedirs(sw.RESULTS_DIR, exist_ok=True)
+        tmp = TREND_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"sess": sess, "built": _now().strftime("%Y-%m-%d %H:%M"), "sma": FW_TREND_SMA, "rows": {a: [b[0], b[1]] for a, b in got}}, f)
+        os.replace(tmp, TREND_PATH)
+        log.info("trend data saved: %d stocks", len(got))
+        return len(got)
+    except Exception as e:
+        log.warning("trend data failed: %s", e)
+        return 0
+
+
+def trend_load(today):
+    """v55: {symbol: [daily, weekly]} from the file saved after a session BEFORE today (at most 5 days old), else {}. Never raises."""
+    try:
+        mt = os.path.getmtime(TREND_PATH)
+        if _trend_cache["mt"] != mt:
+            with open(TREND_PATH) as f:
+                a = json.load(f)
+            _trend_cache.update(mt=mt, sess=a.get("sess"), rows=a.get("rows") or {})
+        sess = _trend_cache["sess"]
+        if not sess or sess >= today:
+            return {}
+        if (datetime.strptime(today, "%Y-%m-%d") - datetime.strptime(sess, "%Y-%m-%d")).days > 5:
+            return {}
+        return _trend_cache["rows"]
+    except Exception:
+        return {}
+
+
+FW_TREND_ON = True                     # v54: before an order is sent the SMA FW_TREND_SMA must be rising on the daily AND the weekly chart
+FW_TREND_SMA = 21
+
+
+def _fw_trend(it):
+    """v54: (ok, reason). Daily SMA and weekly SMA must be rising (last value > the one before). Fails closed (not sent) when the history cannot be read."""
+    try:
+        _st = trend_load(_now().strftime("%Y-%m-%d")).get(it["symbol"])          # v55: built last night
+        if _st is not None:
+            if not _st[0]:
+                return False, "daily SMA %d not rising" % FW_TREND_SMA
+            if not _st[1]:
+                return False, "weekly SMA %d not rising (or history too short)" % FW_TREND_SMA
+            return True, ""
+        import live_scanner as ls
+        sid = str(it.get("sid") or "")
+        if not sid:
+            return False, "trend check: no security id"
+        d = ls.fetch_daily_history_cached(it["symbol"], sid, "NSE_EQ")
+        if d is None or len(d) < FW_TREND_SMA + 2:
+            return False, "trend check: not enough daily history"
+        dc = d["close"].astype(float)
+        sd = dc.rolling(FW_TREND_SMA).mean()
+        if not (sd.iloc[-1] > sd.iloc[-2]):
+            return False, "daily SMA %d not rising" % FW_TREND_SMA
+        w = ls.build_weekly_bars(d)
+        if w is None or len(w) < FW_TREND_SMA + 2:
+            return False, "weekly history too short for SMA %d" % FW_TREND_SMA
+        sw = w["close"].astype(float).rolling(FW_TREND_SMA).mean()
+        if not (sw.iloc[-1] > sw.iloc[-2]):
+            return False, "weekly SMA %d not rising" % FW_TREND_SMA
+        return True, ""
+    except Exception as e:
+        return False, "trend check failed: %s" % str(e)[:60]
+
+
 FW_TYPES = {"FIRSTVOL": "FIRST_VOL_BUY", "COMBO": "COMBO_BUY", "STRONG": "STRONG_BUY"}
 FW_WAIT_MIN = 45
 FW_MAX_ABOVE_PCT = 0.3
@@ -2100,7 +2219,7 @@ def _fw_post(it, px):
     return last
 
 
-def fw_tick(now=None, price_fn=None, post_fn=None):
+def fw_tick(now=None, price_fn=None, post_fn=None, trend_fn=None):
     """Looks at every signal of today that waits for its entry (fwd == WAIT) and sends it to the bridge when the price breaks above the signal high. Returns the number sent. Never raises."""
     try:
         now = now or _now()
@@ -2112,6 +2231,7 @@ def fw_tick(now=None, price_fn=None, post_fn=None):
             return 0
         price_fn = price_fn or _fw_price
         post_fn = post_fn or _fw_post
+        trend_fn = trend_fn or _fw_trend
         sent = 0
         for it in waiting:
             px = price_fn(it["symbol"])
@@ -2126,8 +2246,14 @@ def fw_tick(now=None, price_fn=None, post_fn=None):
             elif px > it["entry"] * (1 + FW_MAX_ABOVE_PCT / 100.0):
                 verdict, ans = "RAN AWAY", "price %.2f is more than %.1f%% above the entry %.2f - not chased" % (px, FW_MAX_ABOVE_PCT, it["entry"])
             elif px >= it["entry"]:
-                ans = post_fn(it, px)
-                verdict = "SENT"
+                _tok, _twhy = trend_fn(it) if FW_TREND_ON else (True, "")
+                if not _tok and _twhy.startswith("trend check failed"):
+                    continue                                              # a read error is tried again on the next look (the verdict is only final for a real "not rising")
+                if not _tok:
+                    verdict, ans = "NO TREND", "not sent: " + _twhy
+                else:
+                    ans = post_fn(it, px)
+                    verdict = "SENT"
             else:
                 continue
             with _clocked() as a:
