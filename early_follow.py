@@ -1,4 +1,6 @@
 """
+VERSION: v59 (3 Dec 2026, the carried-over STRONG BUY list (page and CSV) gets two columns for the BOX SIZE: how many candles the box lasted, and its height in % (box top - box bottom) / box bottom. Lists stored before v59 show "-" until the next scan. Nothing else changed from v58.)
+VERSION: v58 (3 Dec 2026, the carried-over STRONG BUY list now leaves out thin / illiquid stocks: the median turnover (volume x close) of the stock's last 50 five-minute candles must be at least CARRY_MIN_TURNOVER = Rs 1 lakh per candle (0 = off). The status line shows how many thin stocks were left out. Nothing else changed from v56.)
 VERSION: v56 (3 Dec 2026, the TREND CHECK is stricter: on BOTH the daily and the weekly chart the SMA 21 must be rising AND the last close must be above the SMA 60 (FW_TREND_SLOW). Night file and live back-up use the same rule; a night file of the old rule is ignored). VERSION: v55 (3 Dec 2026, the TREND CHECK data (daily + weekly SMA 21 rising yes/no) is now built at NIGHT: after the 15:45 all-stock scan, the same run downloads every stock's daily history (about 2 requests/s, no disk cache, only the yes/no is kept) and saves results/trend_sma21.json; the next morning the order check is an instant lookup, with the live download only as a back-up for a stock that is not in the file). VERSION: v54 (3 Dec 2026, TREND CHECK before an order goes to the bridge: the SMA 21 must be RISING on the DAILY chart and on the WEEKLY chart (this value above the one before), otherwise the order is not sent (row note 'not sent: daily/weekly SMA 21 not rising'); applies to FIRST VOLUME, COMBO BUY and STRONG BUY; alerts are not changed; FW_TREND_ON / FW_TREND_SMA below). VERSION: v53 (3 Dec 2026, the separate STRONG BUY ALERT is back to its old level (box breakout volume 1.5x, every alert as before); only the AUTO-TRADE of a STRONG BUY needs the breakout candle volume >= STRONG_TRADE_MULT = 5x the 50-candle average (checked at the candle close; weaker ones stay alert-only). v52 (replaced by v53: the alert itself was raised to 5x). v51 (3 Dec 2026, STRONG BUY also auto-trades: a CONFIRMED STRONG BUY is sent to the bridge as type STRONG_BUY, 1 share, the same way as COMBO BUY (waits for the price to break the signal high, same checks); needs the bridge app.py that knows STRONG_BUY). v50 (3 Dec 2026, ONLY STRONG BUY / COMBO BUY / FIRST VOLUME may auto-trade: the older ALL IN ONE PRO scanner auto-trade (SWEEP, OB MITIGATION, VS SELL, VS BUY, SPURT BUY, SPURT SELL -> bridge via scanner_trade.py) is switched off here at start-up (ONLY_THREE_AUTO = True); no other file needs replacing). v49 (2 Dec 2026, CSV of the carried-over STRONG BUY list: /combo_carry.csv (link on /combo_carry), file name carries the date). v48 (2 Dec 2026, /top_traded.txt?part=1 and ?part=2 = ranks 1-500 and 501-1000 (a TradingView watchlist holds 500). v47 (2 Dec 2026, MOST TRADED 1000: the scan after 15:45 saves the 1000 stocks with the highest average daily traded value (no extra download); downloads /top_traded.csv and /top_traded.txt (NSE:SYMBOL list to import into a TradingView watchlist), linked on /combo_early. v46 (2 Dec 2026, /combo_early shows the FIRST VOLUME CANDLE list: every stock looked at today, why it is on the list (own avg multiple / turnover / shares / screen) and the result (waiting / checked / SIGNAL). v45 (2 Dec 2026, FIRST VOLUME CANDLE: after the close the all-stock scan saves each stock OWN average volume (last 50 candles) to results/fv_avg50.json (no extra download); next morning, before 09:40, every stock whose day volume is >= 6x its own average is looked at - price-neutral, no turnover; the v44 lists stay as the back-up. v44 (2 Dec 2026, FIRST VOLUME CANDLE: before 09:40 the stocks looked at are the top 120 by turnover PLUS the top 150 by shares traded (price-neutral, so cheaper stocks with a real 10x spurt are no longer hidden behind expensive ones); downloads per look 15 -> 30). v43 (1 Dec 2026, fix: saving the ticked stocks on /combo_plan failed (the re module was not imported in plan_save)). v42 (1 Dec 2026, /combo_plan is a FORM: tick boxes + editable entry / SL / qty / targets; only the ticked stocks are saved into the order watcher (nothing is loaded automatically any more)). v41 (1 Dec 2026, the frozen plan leaves out confirmed signals whose price has already reached T1 or touched the SL later the same day (same test as the missed list); the page names them). v40 (1 Dec 2026, the frozen /combo_plan is loaded into the existing order WATCHER (plan_page): next trading day it follows the stocks on closed 5-minute candles and sends the order to the bridge when the entry breaks (same checks as /plan; planned flag; bridge rules + scanner-auto switch apply). Max 12 stocks, strongest first. A hand-typed /plan is never replaced). v39 (1 Dec 2026, /combo_plan is FROZEN: the plan is made once after 16:15 (after the carry scan) and shown unchanged until the next trading day's freeze; /combo_plan?live=1 = live view, ?refreeze=1 = make it again now). v38 (1 Dec 2026, /combo_plan also lists the day's missed signals (LATE) and the carried-over STRONG BUY list). v37 (1 Dec 2026, new page /combo_plan: the PLAN of the CONFIRMED signals (first volume candle, combo buy, strong buy) for the next trading day, strongest first; read-only, no order). v36 (1 Dec 2026, the table header row stays visible (sticky, below the top bar) while scrolling on /combo_early, /combo_missed, /combo_carry and /early_follow). v35 (1 Dec 2026, the titles of the 5-minute alerts now say so: FIRST VOLUME CANDLE BUY (5-min), EARLY COMBO BUY (5-min), EARLY STRONG BUY (5-min) / 5-MIN, first volume candle forming (5-min)). v34 (1 Dec 2026, the FIRST VOLUME CANDLE look is separate from the 10-minute spurt list again: it uses 5-minute candles only and does not look at the early spurt list first). v33 (1 Dec 2026, FIRST VOLUME CANDLE alerts came up to 10 minutes late: a stock was looked at only ONCE per 5-minute candle, also when Dhan had no data for it yet, and the list was only the top 60 by turnover. Now: stocks on the early spurt list are looked at first, the turnover list is 120 before 09:40, and a stock without today's data is looked at again on the next look). v32 (1 Dec 2026, the MISSED signals have their own page /combo_missed (+ /combo_missed.csv); they no longer appear in the /combo_early list or its CSV). v31 (1 Dec 2026, missed signals whose price has already reached T1 or touched the SL are left out). v30 (1 Dec 2026, ALERT RELAY: POST /alert_relay lets the Dhan bridge and the F&O scanner send their alerts through the scanner's own routes (/alerts page, Telegram, own phone push), tagged [BRIDGE] / [F&O]). v29 (1 Dec 2026, the hourly check now sends ONE phone notification 'EARLY: MISSED SIGNALS (n)' when it adds new missed signals). v28 (1 Dec 2026, the 'near the entry' limit is now +/-0.5 R (half the signal's own risk), not 0.5 %). v27 (1 Dec 2026, HOURLY MISSED-SIGNAL CHECK: every hour 10:05-15:05 the stocks of today's spurts list (spurt10 early hits + top-30 history + followed stocks) are checked for a FIRST VOLUME CANDLE / COMBO the live look missed; those within +/-0.5R of entry are added as LATE rows (no alert, no order). Light: about 1.4 downloads/s, max 150 stocks).
 VERSION: v26 (1 Dec 2026, MISSED SIGNALS: the scan after 15:45 (and the morning catch-up) now also checks every stock's FIRST VOLUME CANDLE of the day and every COMBO BUY with the same rules as the live alerts and adds the ones the live look missed to the records / CSV with status LATE (no alert, no bridge order) - only those whose price at the candle close was within +/-0.5% of the entry; the CSV follow-up columns are filled for them as for the others) = v25 (1 Dec 2026, the page /alerts_phone starts like the other pages (<html><head><meta viewport>, no doctype / charset meta) because the scanner's top bar was shown as text on it) = v24 (1 Dec 2026, OWN phone alerts (web push): page /alerts_phone, every ntfy alert is also pushed to the registered Android phones; keys on the persistent disk; needs pywebpush in requirements.txt) = v23 (1 Dec 2026, new phone heads-up 'EARLY: FIRST VOLUME CANDLE FORMING' while the 5-minute candle is still forming (volume already >= 10x, green, closing near its high, above the SMAs): PREPARE ONLY, the buy stays the 'FIRST VOLUME CANDLE BUY' after the close) = v22 (1 Dec 2026, the carried-over STRONG BUY list has its own page /combo_carry; /combo_early shows only the status lines and today's signals; each page links to the other) = v21 (1 Dec 2026, Telegram copy of every phone alert of the scanner service (Render settings TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; ntfy stays on); an ntfy answer 'alert switched off' is now counted as FAILED, not as sent) = v20 (1 Dec 2026, ntfy.sh refused every alert from 09:57 with HTTP 429 'daily message quota reached' - EARLY STRONG BUYs are now sent as ONE phone message per look instead of one per stock (FIRST VOLUME CANDLE and COMBO BUY stay one message each); a 429 is no longer retried) = v19 (1 Dec 2026, the status paragraph (scan status, last look, 'Phone alerts ... sent OK / FAILED') now sits ABOVE the carried-over list, so it is visible without scrolling past the 300+ rows) = v18 (1 Dec 2026, the TradingView links of /combo_early open his chart layout 0EgLLSCs) = v17 (1 Dec 2026, the 2-day follow-up (fu_ columns of the CSV) now also covers every STRONG BUY alert that was not FADED, with a cap of 400 downloads per run) = v16 (1 Dec 2026, every stock name on /combo_early - the alert rows and the carried-over STRONG BUY list - is now a link that opens its TradingView chart (5-minute, his saved layout) in a new tab) = v15 (1 Dec 2026, the carried-over STRONG BUY list is ALWAYS the newest stored scan on /combo_early whichever day is clicked, with a link to it at the top of the page; page header says v15) = v14 (30 Nov 2026, a COMBO row now also shows the box and the volume / body of its Strong Buy candle, to compare with the chart) = v13 (30 Nov 2026, phone alerts: ntfy's answer is now checked, a refused alert is sent again twice, failures are logged and shown on the page) = v12 (30 Nov 2026, follow-up data: every FIRST VOLUME CANDLE / COMBO signal is followed for the signal day and the next 2 trading days (entry, SL / T1-T3 day, close and open in R) and written into the CSV after 16:00) = v11 (30 Nov 2026, FIRST VOLUME CANDLE and COMBO BUY are sent to the Dhan bridge as a 1-share stop entry when price breaks the signal high; the bridge's scanner-auto switch is the gate) = v10 (30 Nov 2026, + FIRST VOLUME CANDLE alert at about 09:21 for all stocks: first spurt candle of the day, green, strong close, above SMA 9/21/60 in order; Entry = high, SL = low, Qty at Rs 2000 risk) = v9 (30 Nov 2026, the page now says v9, that ALL stocks are screened, and shows the last look: time, candidates, downloads) = v8 (30 Nov 2026, the carry-over scan goes slowly while the market is open so it cannot starve the live alerts) = v7 (30 Nov 2026, a carry-over scan stored before 15:45 is repeated after 15:45) = v6 (30 Nov 2026, + morning catch-up: if yesterday's Strong Buys were never stored, one scan runs before the open) = v5 (30 Nov 2026, gentler on Dhan: fewer downloads per look + a 'combo early: looked at N' log line) = v4 (30 Nov 2026) = the 24 Nov early swing follow list + EARLY COMBO BUY (Strong Buy, then a 5x spurt; Entry = high of the signal candle; Qty at Rs 2000 risk) + a separate EARLY STRONG BUY alert, both for ALL stocks through a cheap quote screen + the end-of-day Strong Buy carry-over scan. Page /combo_early, CSV /combo_early.csv. ALERT ONLY, no order.
 EARLY SWING FOLLOW LIST  (page: /early_follow    CSV: /early_follow.csv)                                                     ADDED 24 Nov 2026 (named by Khagen)
@@ -906,6 +908,7 @@ COMBO_REEVAL_SEC = 100                 # a stock is judged again in the same can
 COMBO_MAX_FETCH = 15                   # stock downloads per look
 COMBO_MAX_ALERTS = 40                  # phone alerts per day
 COMBO_HIT_AGE_MIN = 45
+CARRY_MIN_TURNOVER = 100000.0           # v58: the carried-over list leaves out thin stocks: the MEDIAN of (volume x close) over the stock's last 50 five-minute candles must be at least this many Rs (1 lakh per candle = about Rs 75 lakh a day). 0 = off
 CARRY_FROM = (15, 45)                  # after the close the day's STRONG BUYs are scanned once and stored (also by hand: /combo_carry_run)
 CARRY_WORKERS = 2
 CARRY_MAX_FETCH = 60                   # carried-over stocks looked at per 5-minute candle                 # a stock stays a candidate for this long after it was on the early spurt list
@@ -970,6 +973,7 @@ def combo_eval(df, seq_n=COMBO_SEQ_N, same_candle=COMBO_SAME_CANDLE, spurt_mult=
     # ---- signal 3: CONSOL BOX STRONG BUY (state machine, same as the indicator)
     strong = np.zeros(n, dtype=bool)
     sb_hi, sb_lo = np.full(n, np.nan), np.full(n, np.nan)
+    sb_len = np.zeros(n)                                                         # v59: how many candles the box lasted before the breakout
     in_box, bhi, blo, bstart, last_end = False, np.nan, np.nan, 0, -1000
     for i in range(n):
         if np.isnan(hin[i]) or np.isnan(atr[i]) or np.isnan(cavg[i]) or np.isnan(cvolbox[i]):
@@ -986,6 +990,7 @@ def combo_eval(df, seq_n=COMBO_SEQ_N, same_candle=COMBO_SAME_CANDLE, spurt_mult=
                 if up:
                     strong[i] = bool(solid and above[i])
                     sb_hi[i], sb_lo[i] = bhi, blo
+                    sb_len[i] = i - bstart
                 in_box, last_end = False, i
             elif i - bstart > 80:
                 in_box, last_end = False, i
@@ -1032,7 +1037,9 @@ def combo_eval(df, seq_n=COMBO_SEQ_N, same_candle=COMBO_SAME_CANDLE, spurt_mult=
     i = n - 1
     out = res or {"combo": False, "strong_ago": None, "strong_time": None, "entry": float(h[i]), "sl": None, "risk_pct": None}
     out.update(hits=hits, a=bool(asig[i]), b=bool(bsig[i]), vx=float(vx[i]), atr=float(atr[i]), strong_now=bool(strong[i]), box_hi=(float(sb_hi[i]) if strong[i] else None), box_lo=(float(sb_lo[i]) if strong[i] else None), high=float(h[i]),
-               last_strong_ago=(int(i - last_strong) if last_strong >= 0 else None), last_strong_time=(df.index[last_strong] if last_strong >= 0 else None), last_close=float(c[i]))
+               last_strong_ago=(int(i - last_strong) if last_strong >= 0 else None), last_strong_time=(df.index[last_strong] if last_strong >= 0 else None), last_close=float(c[i]),
+               box_candles=(int(sb_len[last_strong]) if last_strong >= 0 else None),
+               box_pct=((float(sb_hi[last_strong] - sb_lo[last_strong]) / float(sb_lo[last_strong]) * 100.0) if last_strong >= 0 and sb_lo[last_strong] > 0 else None))
     return out
 
 
@@ -1244,6 +1251,7 @@ def carry_scan(now=None, fetch=None, universe=None):
     _late_acc = []
     _avg_acc = {}
     _top_acc = {}
+    _liq = {}
     try:
         from concurrent.futures import ThreadPoolExecutor
         now = now or _now()
@@ -1270,6 +1278,11 @@ def carry_scan(now=None, fetch=None, universe=None):
                         _avg_acc[sym] = (d.index[-1].strftime("%Y-%m-%d"), float(_vv.mean()))
                 except Exception:
                     pass
+                try:
+                    _lv = d["volume"].to_numpy(float)[-50:] * d["close"].to_numpy(float)[-50:]       # v58: how thin is the stock (median turnover of one 5-minute candle)
+                    _liq[sym] = float(sorted(_lv)[len(_lv) // 2]) if len(_lv) else 0.0
+                except Exception:
+                    pass
                 _tc = top_traded_calc(d)                                    # v47: the same candles, for the most-traded list
                 if _tc:
                     _top_acc[sym] = _tc
@@ -1293,11 +1306,16 @@ def carry_scan(now=None, fetch=None, universe=None):
         fv_avg_store(sess, _avg_acc)
         top_traded_store(sess, _top_acc)
         items = []
+        _thin = 0
         for sym, sid, last, r in rows:
             if last.strftime("%Y-%m-%d") != sess or r["last_strong_ago"] is None or r["last_strong_ago"] > COMBO_SEQ_N - 1:
                 continue
+            if CARRY_MIN_TURNOVER > 0 and _liq.get(sym, 0.0) < CARRY_MIN_TURNOVER:       # v58: thin / illiquid stock, not carried over
+                _thin += 1
+                continue
             items.append({"symbol": sym, "sid": sid, "strong_time": r["last_strong_time"].strftime("%d %b %H:%M"), "ago_end": r["last_strong_ago"],
-                          "valid_candles": COMBO_SEQ_N - r["last_strong_ago"], "close": round(r["last_close"], 2)})
+                          "valid_candles": COMBO_SEQ_N - r["last_strong_ago"], "close": round(r["last_close"], 2),
+                          "box_candles": r.get("box_candles"), "box_pct": (round(r["box_pct"], 2) if r.get("box_pct") is not None else None)})
         items.sort(key=lambda x: -x["valid_candles"])
         _late_n = 0
         try:
@@ -1317,7 +1335,7 @@ def carry_scan(now=None, fetch=None, universe=None):
             with open(CARRY_PATH + ".tmp", "w") as f:
                 json.dump(a, f)
             os.replace(CARRY_PATH + ".tmp", CARRY_PATH)
-        _carry["msg"] = "done: %d stocks scanned, %d STRONG BUY(s) still valid for the next session (%s); %d missed signal(s) added to the records" % (len(rows), len(items), sess, _late_n)
+        _carry["msg"] = "done: %d stocks scanned, %d STRONG BUY(s) still valid for the next session (%s); %d thin stock(s) left out; %d missed signal(s) added to the records" % (len(rows), len(items), sess, _thin, _late_n)
         log.info("combo carry: %s", _carry["msg"])
         try:
             if not _own_fetch:
@@ -2439,10 +2457,10 @@ def _carry_parts():
     d0, info = carry_load("9999-99-99")          # v15: ALWAYS the newest stored scan, whichever day is clicked (before, a clicked past day showed none)
     cr = ""
     if info:
-        cr = "".join("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (_tv(x["symbol"]), x["strong_time"], x["ago_end"], x["valid_candles"], x["close"]) for x in info["items"])
+        cr = "".join("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (_tv(x["symbol"]), x["strong_time"], x["ago_end"], x["valid_candles"], x["close"], x.get("box_candles", "-") if x.get("box_candles") is not None else "-", ("%.2f%%" % x["box_pct"]) if x.get("box_pct") is not None else "-") for x in info["items"])
     carry_html = ("<h3 id='carry'>STRONG BUYs carried over from %s (%s stocks scanned %s, %d still valid)</h3>%s" % (
         d0, info["stocks"], info["scanned_at"], len(info["items"]), ("<div class=tw><table><tr><th>Stock</th><th>Strong Buy candle</th><th>Candles before the close</th><th>Valid for this many candles of the next session</th>"
-                                                                      "<th>Close</th></tr>" + cr + "</table></div>") if cr else "<p>None.</p>")) if info else "<h3 id='carry'>No carried-over STRONG BUY scan stored yet.</h3>"
+                                                                      "<th>Close</th><th>Box size: candles</th><th>Box size: height %</th></tr>" + cr + "</table></div>") if cr else "<p>None.</p>")) if info else "<h3 id='carry'>No carried-over STRONG BUY scan stored yet.</h3>"
     listing = carry_html
     carry_html = ("<p style='color:#9fb0c0'>Scan status: %s. <a href='/combo_carry_run' target='_blank' rel='noopener'>Run the scan now</a> (about the last session's candles; takes a few minutes). Done automatically after %02d:%02d on every trading day. Last look: %s, %d candidate(s), %d downloaded. First volume candle look: %s, %d candidate(s), %d downloaded, %d alert(s) today. Phone alerts since the last restart: %d sent OK, %d FAILED; last: %s HTTP %s %s %s.</p>" % (
         html.escape(_carry["msg"] or "idle") + ((" %d / %d" % (_carry["done"], _carry["total"])) if _carry["running"] else ""), CARRY_FROM[0], CARRY_FROM[1], _look["at"], _look["cands"], _look["done"], _fvstat["at"], _fvstat["cands"], _fvstat["done"], _fvstat["alerts"], _ntfy["ok"], _ntfy["fail"], _ntfy["at"], _ntfy["code"], html.escape(str(_ntfy["who"])), html.escape(str(_ntfy["txt"])))) + carry_html
@@ -2487,8 +2505,8 @@ def carry_csv():
     d0, info = carry_load("9999-99-99")
     if not info:
         return None
-    return "Stock,Session,Strong Buy candle,Candles before the close,Valid for candles of next session,Close\n" + "".join(
-        "%s,%s,%s,%s,%s,%s\n" % (x["symbol"], d0, x["strong_time"], x["ago_end"], x["valid_candles"], x["close"]) for x in info["items"])
+    return "Stock,Session,Strong Buy candle,Candles before the close,Valid for candles of next session,Close,Box candles,Box height %\n" + "".join(
+        "%s,%s,%s,%s,%s,%s,%s,%s\n" % (x["symbol"], d0, x["strong_time"], x["ago_end"], x["valid_candles"], x["close"], x.get("box_candles", ""), x.get("box_pct", "")) for x in info["items"])
 
 
 def combo_carry_html():
