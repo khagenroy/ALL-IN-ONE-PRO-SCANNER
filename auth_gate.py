@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# VERSION: auth_gate v+combo (4 Dec 2026) = v+dot2 + its own home tile "Combo / First volume / Carry-over" (combo_early, combo_carry, combo_carry_run, combo_plan, combo_missed, early_follow, each with its CSV chip). Nothing else changed.
 # VERSION: auth_gate v+dot2 (1 Dec 2026) = the original + the page /alerts shows a red dot on its browser-tab icon and a count in the tab title ("(2) Latest alerts") when alerts came in since the tab was last looked at; the tab checks for new alerts every 5 seconds (/alerts?json=1) and reloads itself when it is in front, staying at the same scroll position; each alert is shown as its own block like the ntfy app (icon, time, big title, one line per stock); alerts are kept for 7 days (was about 1 day / 300 alerts) and /alerts?date=YYYY-MM-DD shows one whole day, with day links on the page; the main view shows ALL of today's alerts (at least the latest 100).
 """Login gate for a Flask scanner app. Add to app.py right after `app = Flask(__name__)`:
 
@@ -652,6 +653,7 @@ def add_menu(app):
         ("Spurt10 sections", ["/spurt10_main", "/spurt10_all_in_one_pro_signals", "/spurt10_all_in_one_pro_signals_daily", "/spurt10_early", "/spurt10_ob", "/spurt10_wick", "/spurt10_rejres", "/spurt10_rejsup", "/spurt10_engbull", "/spurt10_engbear", "/spurt10_room", "/spurt10_roomdown", "/spurt10_zsell", "/spurt10_upper", "/spurt10_gap", "/spurt10_orb", "/spurt10_watch", "/spurt10_news", "/spurt10_thin", "/depth"]),
         ("SMA / Trend", ["/sma200", "/sma200now", "/trendnow"]),
         ("Daily scan / Swing / Plan", ["/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
+        ("Combo / First volume / Carry-over", ["/combo_early", "/combo_carry", "/combo_carry_run", "/combo_plan", "/combo_missed", "/early_follow"]),          # 4 Dec: its own tile (before these were lost in "Other")
         ("Practice trading", ["/paper", "/paper/history", "/paper/leaderboard", "/paper/help"]),
         ("OI zones / ORB", ["/oizones", "/oizones_signals", "/orb"]),
         ("Best setups", ["/best", "/bestnow"]),
