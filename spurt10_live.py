@@ -1,3 +1,4 @@
+# VERSION: spurt10_live v2.5 (5 Dec 2026) = v2.4 + the phone alert "RED spurt candle" is now allowed through the ONLY-3 filter (it was blocked) and has its own type in the alert register. v2.4 = v2.3 + starts the fast red-spurt check thread (spurt_red.start_fast). v2.3 = v2.2 + the missing call to spurt_red.update (red spurt candles list /spurt_red and its CSV had stopped after 23 Nov). Nothing else changed.
 # VERSION: spurt10_live v2.2 (1 Dec 2026) = v2.1 + the ONLY-3 phone-alert filter no longer blocks the FIRST VOLUME CANDLE BUY and EARLY COMBO BUY alerts of early_follow.py (their titles were not on the allowed list, so the filter returned a fake 'alert switched off' answer and the phone alert was never sent). Nothing else changed. v2.1 (28 Nov 2026) = previous file + ALERT REGISTER (every phone alert logged to results/alert_register.csv, page /alerts, download /alert_register.csv). Nothing else changed.
 """
 VOLUME SPURT 10-MIN SCANNER  (page: /spurt10   csv: /spurt10.csv)
@@ -53,7 +54,7 @@ import live_scanner as ls
 # Every other phone alert of this scanner (zone, rejection, engulfing, room, ORB, gap, news, offers, SELL, reminder ...) is blocked here, in one place.
 # The pages and tables keep working. Set ONLY3_ALERTS = False to bring all the other alerts back.
 ONLY3_ALERTS = True
-_ONLY3_OK = ("EARLY volume spurt", "Volume spurt >=", "EARLY: ", "VOLUME SPURTS IN A ROW", "EARLY FOLLOW - buy order sent", "STRONG BUY", "STRONG SELL", "FIRST VOLUME CANDLE BUY", "EARLY COMBO BUY")   # the last one is the order confirmation of the early follow, not a scanner alert
+_ONLY3_OK = ("EARLY volume spurt", "Volume spurt >=", "EARLY: ", "VOLUME SPURTS IN A ROW", "EARLY FOLLOW - buy order sent", "STRONG BUY", "STRONG SELL", "FIRST VOLUME CANDLE BUY", "EARLY COMBO BUY", "RED spurt candle")   # "RED spurt candle" added 5 Dec (red spurt page + its fast check); "EARLY FOLLOW - buy order sent" is the order confirmation of the early follow, not a scanner alert
 if ONLY3_ALERTS:
     try:
         import requests as _rq_only3
@@ -97,7 +98,7 @@ if ALERT_REGISTER:
         def _reg_type(title):
             t = title.lower()
             for key, name in (("early volume spurt", "EARLY SPURT"), ("volume spurt >=", "SPURT >= x"), ("volume spurts in a row", "SPURTS IN A ROW"),
-                              ("early follow", "EARLY FOLLOW ORDER"), ("first volume candle", "FIRST VOLUME CANDLE BUY"), ("early combo buy", "EARLY COMBO BUY"), ("strong buy", "EARLY STRONG BUY"), ("strong sell", "EARLY STRONG SELL"), ("early: ", "SPURTS IN A ROW (early)")):
+                              ("early follow", "EARLY FOLLOW ORDER"), ("first volume candle", "FIRST VOLUME CANDLE BUY"), ("early combo buy", "EARLY COMBO BUY"), ("strong buy", "EARLY STRONG BUY"), ("strong sell", "EARLY STRONG SELL"), ("red spurt candle", "RED SPURT"), ("early: ", "SPURTS IN A ROW (early)")):
                 if key in t:
                     return name
             return "OTHER"
@@ -2405,6 +2406,11 @@ def run_once():
     top_ids = {id(x) for x in top}
     sell_hits = []
     trk_items = []
+    try:                                                            # RESTORED 5 Dec: red spurt candles (spurt_red.py) - this call was missing, so /spurt_red and red_spurt_candles.csv stopped after 23 Nov
+        import spurt_red
+        spurt_red.update(rows, now_ist)
+    except Exception as e:
+        log.warning(f"Spurt10 red spurt step failed: {e}")
     for r in rows:                                                  # ADDED: Section A support / resistance zones of each stock
         _lq = _liq_fields(r["symbol"])
         r.update(_lq)
@@ -3659,6 +3665,11 @@ def _early_next(now):
 
 def loop():
     log.info("Spurt10 autorun started - every 10 min at candle close (09:25-15:40 IST, Mon-Fri); early volume spurt check every 2 min (09:14-15:25).")
+    try:                                                            # ADDED 5 Dec: fast red-spurt check right after every 5-minute candle close (own thread, spurt_red.py)
+        import spurt_red
+        spurt_red.start_fast()
+    except Exception as e:
+        log.warning(f"Spurt10 red spurt fast check could not start: {e}")
     while True:
         try:
             now = datetime.now(IST)
