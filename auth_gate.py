@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+# VERSION: auth_gate v+csv2 (5 Dec 2026) = v+csv with the columns Date, Time, Symbol, Alert type, Message: one row per stock line of an alert (symbol read from the line; an alert with no stock line gets one row with an empty symbol). Nothing else changed.
+# VERSION: auth_gate v+csv (5 Dec 2026) = v+combo + CSV download on the /alerts page: /alerts.csv?topic=all|scanner|bridge|fno&date=YYYY-MM-DD (date optional = all 7 days); links on the page for today, the viewed day, all 7 days and each topic. Nothing else changed.
 # VERSION: auth_gate v+combo (4 Dec 2026) = v+dot2 + its own home tile "Combo / First volume / Carry-over" (combo_early, combo_carry, combo_carry_run, combo_plan, combo_missed, early_follow, each with its CSV chip). Nothing else changed.
 # VERSION: auth_gate v+dot2 (1 Dec 2026) = the original + the page /alerts shows a red dot on its browser-tab icon and a count in the tab title ("(2) Latest alerts") when alerts came in since the tab was last looked at; the tab checks for new alerts every 5 seconds (/alerts?json=1) and reloads itself when it is in front, staying at the same scroll position; each alert is shown as its own block like the ntfy app (icon, time, big title, one line per stock); alerts are kept for 7 days (was about 1 day / 300 alerts) and /alerts?date=YYYY-MM-DD shows one whole day, with day links on the page; the main view shows ALL of today's alerts (at least the latest 100).
 """Login gate for a Flask scanner app. Add to app.py right after `app = Flask(__name__)`:
@@ -812,6 +814,46 @@ def add_menu(app):
 
 def add_alerts_page(app):
     """/alerts: the latest scanner alerts as a web page (no phone app needed) + how to get them on a phone."""
+    @app.route("/alerts.csv")
+    def _alerts_csv():
+        """v+csv: the alerts of one topic (scanner / bridge / fno / all) as a CSV, one day (?date=YYYY-MM-DD) or all kept days. Same login as /alerts."""
+        import csv
+        import io
+        sel_t = (request.args.get("topic") or "all").strip()
+        if sel_t not in [k for k, _n in _TOPICS]:
+            sel_t = "all"
+        day = (request.args.get("date") or "").strip()
+        rows = [r for r in _feed_all() if sel_t == "all" or _topic(r) == sel_t]
+        if day:
+            rows = [r for r in rows if _ist_day(r.get("t", 0)) == day]
+        rows.sort(key=lambda r: float(r.get("t", 0) or 0))
+        import re
+        _STOP = {"COMBO", "FIRST", "VOLUME", "STRONG", "BUY", "SELL", "EARLY", "MISSED", "SWING", "SIGNAL", "SPURT", "RS", "NOW", "ENTRY", "SL", "QTY", "T1", "T2", "T3", "CANDLE", "NO", "THE", "ORDER", "NEW", "ALERT", "STOCK", "STOCKS", "IN", "A", "AT", "FOR", "AND", "OR", "OF"}
+        def _sym(line):
+            for tok in re.split(r"[\s|,:;]+", line.strip())[:5]:
+                tk = tok.strip("()[]*.")
+                if re.fullmatch(r"[A-Z][A-Z0-9&\-]{1,19}", tk) and tk not in _STOP and not re.fullmatch(r"T\d", tk):
+                    return tk
+            return ""
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["Date", "Time", "Symbol", "Alert type", "Message"])
+        for r in rows:
+            tt = float(r.get("t", 0) or 0)
+            d_ = _ist_day(tt)
+            hm = _ist(tt).split(" IST")[0].split(" ")[-1]
+            ty = re.sub(r"^(\[[^\]]*\]\s*)+", "", str(r.get("title", ""))).strip()
+            lines = [x.strip() for x in str(r.get("msg", "")).splitlines() if x.strip()]
+            pairs = [(_sym(x), x) for x in lines]
+            sym_rows = [(s, x) for s, x in pairs if s]
+            if sym_rows:
+                for s, x in sym_rows:
+                    w.writerow([d_, hm, s, ty, x])
+            else:
+                w.writerow([d_, hm, "", ty, " | ".join(lines)])
+        fn = "alerts_%s_%s.csv" % (sel_t, time.strftime("%d-%m-%Y", time.gmtime(time.time() + 19800)) if not day else day[8:10] + "-" + day[5:7] + "-" + day[0:4])
+        return Response("\ufeff" + buf.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=" + fn})
+
     @app.route("/alerts")
     def _alerts():
         if request.args.get("json"):          # the page asks this every few seconds to see if a new alert came (same login rules as /alerts)
@@ -888,10 +930,14 @@ def add_alerts_page(app):
                "if(SEL==='all'||SEL===t){localStorage.setItem(P+t,String(mx(TS[t])));n=0}tot+=n;"
                "var b=document.querySelector(\"a.agtp[data-t='\"+t+\"'] .agbd\");if(b&&n){b.textContent=n;b.style.display='inline-block'}});"
                "var ba=document.querySelector(\"a.agtp[data-t='all'] .agbd\");if(ba&&tot){ba.textContent=tot;ba.style.display='inline-block'}}catch(e){}})();</script>")
+        _csvbar = ("<p style='margin:6px 0 10px'><small>Download CSV (" + escape(dict(_TOPICS)[sel_t]) + "): <a href='/alerts.csv?topic=" + sel_t + "&date=" + escape(_today2) + "' target=_blank rel=noopener><b>today</b></a>" +
+                   ((" &middot; <a href='/alerts.csv?topic=" + sel_t + "&date=" + escape(day) + "' target=_blank rel=noopener><b>" + escape(day) + "</b></a>") if (day and day in days) else "") +
+                   " &middot; <a href='/alerts.csv?topic=" + sel_t + "' target=_blank rel=noopener><b>all 7 days</b></a>" +
+                   " &nbsp;|&nbsp; every topic (7 days): " + " &middot; ".join("<a href='/alerts.csv?topic=" + k + "' target=_blank rel=noopener>" + escape(n_) + "</a>" for k, n_ in _TOPICS if k != "all") + "</small></p>")
         _main = ("<h2>Latest alerts" + ("" if sel_t in ("all", "scanner") else " - " + escape(dict(_TOPICS)[sel_t])) + "</h2>" + ("<form method=get style='display:flex;gap:8px;flex-wrap:nowrap;align-items:stretch;margin:0 0 12px'>" + ("" if sel_t == "all" else "<input type=hidden name=topic value='" + sel_t + "'>") +
                  "<input id=agq name=q value='" + escape(q) + "' placeholder='Search stock or alert name...' autocomplete=off style='flex:1 1 220px;width:auto!important;margin:0!important;box-sizing:border-box;padding:9px 12px;border-radius:8px;border:1px solid #2f3a50;background:#10161f;color:#e6e9ef;font-size:15px'>"
                  "<button style='width:auto!important;margin:0!important;flex:0 0 auto;padding:9px 16px;border-radius:8px;border:0;background:#2f6fdc;color:#fff;font-size:15px;cursor:pointer'>Search 7 days</button></form>") + "<p><small>Same alerts as the phone. This page refreshes every minute. "
-                 "Alerts are information only, not advice to buy or sell.</small></p>" + feed +
+                 "Alerts are information only, not advice to buy or sell.</small></p>" + _csvbar + feed +
                  "<details style='margin-top:14px'><summary style='cursor:pointer;color:#7db3ff'>Also get them on your phone (optional)</summary>" + ph + "</details>"
                  "<p><a href='/'>Home</a></p>")
         _live = ("<script>(function(){var q=document.getElementById('agq');if(!q)return;var srv=" + ("true" if q else "false") + ";function f(){var v=q.value.toLowerCase().trim();document.querySelectorAll('.agcard').forEach(function(c){"
