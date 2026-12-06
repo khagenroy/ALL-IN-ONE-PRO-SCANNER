@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# VERSION: auth_gate v+csv3 (6 Dec 2026) = v+csv2 + the main /alerts view no longer stops in the middle of a day: when today has fewer than 100 alerts (quiet morning / weekend) it shows WHOLE earlier days (newest first) until at least 100 alerts. Nothing else changed.
 # VERSION: auth_gate v+csv2 (5 Dec 2026) = v+csv with the columns Date, Time, Symbol, Alert type, Message: one row per stock line of an alert (symbol read from the line; an alert with no stock line gets one row with an empty symbol). Nothing else changed.
 # VERSION: auth_gate v+csv (5 Dec 2026) = v+combo + CSV download on the /alerts page: /alerts.csv?topic=all|scanner|bridge|fno&date=YYYY-MM-DD (date optional = all 7 days); links on the page for today, the viewed day, all 7 days and each topic. Nothing else changed.
 # VERSION: auth_gate v+combo (4 Dec 2026) = v+dot2 + its own home tile "Combo / First volume / Carry-over" (combo_early, combo_carry, combo_carry_run, combo_plan, combo_missed, early_follow, each with its CSV chip). Nothing else changed.
@@ -885,7 +886,16 @@ def add_alerts_page(app):
         else:
             _today = _ist_day(time.time())
             _tr = [r for r in allr if _ist_day(r.get("t", 0)) == _today]
-            feed = _feed_html(_tr[:1500] if len(_tr) >= 100 else allr[:100])          # the main view shows ALL of today's alerts (morning ones too); on a quiet morning it is filled up to 100 with yesterday's
+            if len(_tr) >= 100:
+                _show = _tr[:1500]
+            else:                                   # quiet today (or weekend): add WHOLE earlier days, newest first, until at least 100 alerts - a day is never cut in the middle
+                _show = []
+                for d_ in days:
+                    _show += [r for r in allr if _ist_day(r.get("t", 0)) == d_]
+                    if len(_show) >= 100:
+                        break
+                _show = _show[:1500]
+            feed = _feed_html(_show)          # the main view shows ALL of today's alerts; on a quiet day it continues with whole earlier days
         chips = "" if q else " &middot; ".join(f"<a href='/alerts?date={escape(d_)}{_tq}'>{escape(d_)}</a>" for d_ in days[:8])
         if chips:
             feed = f"<p><small>Alerts are kept for {_FEED_DAYS} days. Days: {chips}</small></p>" + feed
