@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 # VERSION: auth_gate v+csv6 (7 Dec 2026) = v+csv5 + the app icon is now the new Pro Scanner logo (radar with candles) instead of the home-page picture. Nothing else changed.
+# VERSION: auth_gate v+csv8 (7 Dec 2026) = v+csv7 + every alert is written to the Alerts page BEFORE it is sent to ntfy (it used to be written after ntfy answered, so the page came later than the phone). The old '[PHONE PUSH REFUSED]' extra line is no longer added; a refusal is only logged. Nothing else changed.
 # VERSION: auth_gate v+csv7 (7 Dec 2026) = v+csv6c + the logo now has the name PRO SCANNER written along the bottom of the circle. Nothing else changed.
 # VERSION: auth_gate v+csv6c (7 Dec 2026) = v+csv6b + the app manifest is no longer cached by the phone (so a changed icon or name is picked up at once). Nothing else changed.
 # VERSION: auth_gate v+csv6b (7 Dec 2026) = v+csv6 with the icon addresses carrying ?v=8 so the phone shows the new logo at once instead of the cached old picture. Nothing else changed.
@@ -165,11 +166,16 @@ def _capture_ntfy():
 
         def post(url, *a, **kw):
             is_ntfy = isinstance(url, str) and url.startswith("https://ntfy.sh/")
+            if is_ntfy:
+                # 7 Dec 2026: the alert goes to the Alerts page FIRST, before ntfy is even called (ntfy can take seconds or refuse with 429), so the page is never behind the phone
+                try:
+                    _feed_ntfy(url, kw, "")
+                except Exception:
+                    pass
             try:
                 resp = orig(url, *a, **kw)
             except Exception as e:
                 if is_ntfy:
-                    _feed_ntfy(url, kw, "NOT SENT (%s)" % type(e).__name__)
                     try:
                         print("[ntfy] send failed:", e, flush=True)
                     except Exception:
@@ -178,11 +184,7 @@ def _capture_ntfy():
             try:
                 if is_ntfy:
                     sc = getattr(resp, "status_code", 999)
-                    if sc < 300:
-                        _feed_ntfy(url, kw, "")
-                    else:
-                        # ntfy refused it (e.g. 429 = daily limit): still keep it on the Alerts page and say why in the log
-                        _feed_ntfy(url, kw, "PHONE PUSH REFUSED (HTTP %s)" % sc)
+                    if sc >= 300:
                         try:
                             print("[ntfy] refused HTTP", sc, (getattr(resp, "text", "") or "")[:200], flush=True)
                         except Exception:
