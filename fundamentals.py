@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v9 (8 Dec 2026) = v8 + RESERVE and OPERATING CASH FLOW now read from NSE half-yearly filings (last 3 half-years; cash flow turned into true half-year amounts); Yahoo yearly figures stay as the fallback; filings older than 11 months are never used.
+# VERSION: fundamentals v10 (8 Dec 2026) = v9 + yearly revenue (Cr) kept in the record (used by order_wins.py for 'order as % of revenue'). Nothing else changed.
+# (older) VERSION: fundamentals v9 (8 Dec 2026) = v8 + RESERVE and OPERATING CASH FLOW now read from NSE half-yearly filings (last 3 half-years; cash flow turned into true half-year amounts); Yahoo yearly figures stay as the fallback; filings older than 11 months are never used.
 # (older) VERSION: fundamentals v8 (8 Dec 2026) = v7 + probe now opens the NEWEST Sep / Mar result (the ones that carry the balance sheet and cash flow) and lists the reserve / borrowings / cash-flow tags with values. Test page only.
 # (older) VERSION: fundamentals v7 (8 Dec 2026) = v6 + PROBE page /fundamentals/probe?sym=HFCL (test only: shows what NSE returns for the company's half-yearly / quarterly results and their XBRL file, so reserve and operating cash flow can be read from NSE next). Nothing else changed.
 # (older) VERSION: fundamentals v6 (8 Dec 2026) = v5 + EPS by quarter also when Yahoo has SOME quarterly share counts (missing ones filled with the latest); the page shows its version.
@@ -396,6 +397,8 @@ def fetch(sym):
         ov, ocf_t, basis["ocf"] = _metric(*both(["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"], qcf, cf))
         _s, sc_t, basis["sc"] = _metric(*both(BSH, qbal, bal))
         rec["basis"] = basis
+        rv_, _rv0 = _row(inc, ["Total Revenue", "Operating Revenue"])
+        rec["rev"] = _cr(rv_)
         # book value and PE from the latest yearly figures when Yahoo 'info' did not give them
         h_y = _vals(_colvals(inc, SHN) or _colvals(bal, BSH), 1)
         e_y = _vals(_colvals(inc, EPSN), 1)
@@ -546,7 +549,7 @@ def page_html(query=None):
                 "1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. 6 = VERY STRONG, 5 = STRONG, 3-4 = GOOD, net profit and reserve both falling or 2 or fewer = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v9)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v10)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
