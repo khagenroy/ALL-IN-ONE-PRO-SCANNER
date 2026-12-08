@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v1 (8 Dec 2026) = NEW FILE (named by Khagen 8 Dec 2026, from his sheet COMPANY_DETAILS_FOR_TRADING.xlsx). The six fundamental checks + grade for a stock. Page /fundamentals (type a stock to check it live).
+# VERSION: fundamentals v2 (8 Dec 2026) = v1 + fixed page error ('Stocks checked so far' table, a stray % sign).
+# (older) VERSION: fundamentals v1 (8 Dec 2026) = NEW FILE (named by Khagen 8 Dec 2026, from his sheet COMPANY_DETAILS_FOR_TRADING.xlsx). The six fundamental checks + grade for a stock. Page /fundamentals (type a stock to check it live).
 """
 fundamentals.py - the six checks of Khagen's sheet COMPANY_DETAILS_FOR_TRADING.xlsx, for any stock
 
@@ -303,7 +304,7 @@ def page_html(query=None):
             rows = "".join("<tr><td><a href='/fundamentals?sym=%s'>%s</a></td><td style='color:%s'>%s</td><td>%s / %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
                            % (_h.escape(r["symbol"]), _h.escape(r["symbol"]), _gcol(r.get("grade")), r.get("grade", "-"), r.get("points", 0), r.get("known", 0), _f(r.get("mcap"), 0), _f(r.get("pe")),
                               _f(r.get("prom")), _f(r.get("r2d")), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))) for r in allr)
-            out += "<h3>Stocks checked so far</h3><table><tr><th>Stock</th><th>Grade</th><th>Points</th><th>Market cap Cr</th><th>PE</th><th>Promoter %</th><th>Reserve/debt</th><th>Read on</th></tr>%s</table>" % rows
+            out += "<h3>Stocks checked so far</h3><table><tr><th>Stock</th><th>Grade</th><th>Points</th><th>Market cap Cr</th><th>PE</th><th>Promoter %%</th><th>Reserve/debt</th><th>Read on</th></tr>%s</table>" % rows
         return out + "</body></html>"
     except Exception as e:
         return "<p>Fundamentals page error: %s</p>" % _h.escape(str(e))
