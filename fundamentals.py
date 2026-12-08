@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v2 (8 Dec 2026) = v1 + fixed page error ('Stocks checked so far' table, a stray % sign).
+# VERSION: fundamentals v3 (8 Dec 2026) = v2 + EPS worked out as net profit / shares when Yahoo gives no EPS row; market cap, price from Yahoo's lighter call when the 'info' call is rate limited; book value and PE worked out from the statements.
+# (older) VERSION: fundamentals v2 (8 Dec 2026) = v1 + fixed page error ('Stocks checked so far' table, a stray % sign).
 # (older) VERSION: fundamentals v1 (8 Dec 2026) = NEW FILE (named by Khagen 8 Dec 2026, from his sheet COMPANY_DETAILS_FOR_TRADING.xlsx). The six fundamental checks + grade for a stock. Page /fundamentals (type a stock to check it live).
 """
 fundamentals.py - the six checks of Khagen's sheet COMPANY_DETAILS_FOR_TRADING.xlsx, for any stock
@@ -149,6 +150,16 @@ def fetch(sym):
             rec["src"]["yahoo statements"] = "ok" if (inc is not None and not getattr(inc, "empty", True)) else "empty"
         rec["mcap"] = _cr(info.get("marketCap"))
         rec["price"] = _num(info.get("currentPrice") or info.get("regularMarketPrice"))
+        if rec["mcap"] is None or rec["price"] is None:                       # 'info' is often rate limited: the light call usually still answers
+            try:
+                fi = t.fast_info
+                rec["price"] = rec["price"] if rec["price"] is not None else _num(fi.get("lastPrice") if hasattr(fi, "get") else fi["last_price"])
+                mc = _num(fi.get("marketCap") if hasattr(fi, "get") else fi["market_cap"])
+                if rec["mcap"] is None and mc is not None:
+                    rec["mcap"] = _cr(mc)
+                rec["src"]["yahoo fast_info"] = "ok"
+            except Exception as e:
+                rec["src"]["yahoo fast_info"] = "failed: %s" % str(e)[:60]
         rec["bv"] = _num(info.get("bookValue"))
         rec["pe"] = _num(info.get("trailingPE"))
         e1, e0 = _row(inc, ["Diluted EPS", "Basic EPS"])
@@ -159,6 +170,18 @@ def fetch(sym):
         n1, n0 = _row(inc, ["Net Income", "Net Income Common Stockholders"])
         s1, s0 = _row(bal, ["Share Issued", "Ordinary Shares Number", "Capital Stock"])
         o1, o0 = _row(cf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"])
+        h1, h0 = _row(inc, ["Diluted Average Shares", "Basic Average Shares"])
+        if h1 is None:
+            h1, h0 = s1, s0
+        if e1 is None or e0 is None:                                           # no EPS row: EPS = net profit / shares
+            if n1 is not None and n0 is not None and h1 and h0:
+                e1, e0 = n1 / h1, n0 / h0
+                rec["src"]["EPS"] = "worked out: net profit / shares"
+        eq1, _eq0 = _row(bal, ["Stockholders Equity", "Common Stock Equity"])
+        if rec.get("bv") is None and eq1 is not None and h1:
+            rec["bv"] = round(eq1 / h1, 2)
+        if rec.get("pe") is None and rec.get("price") and e1 and e1 > 0:
+            rec["pe"] = round(rec["price"] / e1, 1)
         rec.update(debt=_cr(d1), reserve=_cr(r1), np=_cr(n1), ocf=_cr(o1),
                    eps_t=_trend(e1, e0), debt_t=_trend(d1, d0), res_t=_trend(r1, r0), np_t=_trend(n1, n0), sc_t=_trend(s1, s0), ocf_t=_trend(o1, o0))
     pr1, pr0, note = _promoter_nse(sym)
