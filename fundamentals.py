@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v8 (8 Dec 2026) = v7 + probe now opens the NEWEST Sep / Mar result (the ones that carry the balance sheet and cash flow) and lists the reserve / borrowings / cash-flow tags with values. Test page only.
+# VERSION: fundamentals v9 (8 Dec 2026) = v8 + RESERVE and OPERATING CASH FLOW now read from NSE half-yearly filings (last 3 half-years; cash flow turned into true half-year amounts); Yahoo yearly figures stay as the fallback; filings older than 11 months are never used.
+# (older) VERSION: fundamentals v8 (8 Dec 2026) = v7 + probe now opens the NEWEST Sep / Mar result (the ones that carry the balance sheet and cash flow) and lists the reserve / borrowings / cash-flow tags with values. Test page only.
 # (older) VERSION: fundamentals v7 (8 Dec 2026) = v6 + PROBE page /fundamentals/probe?sym=HFCL (test only: shows what NSE returns for the company's half-yearly / quarterly results and their XBRL file, so reserve and operating cash flow can be read from NSE next). Nothing else changed.
 # (older) VERSION: fundamentals v6 (8 Dec 2026) = v5 + EPS by quarter also when Yahoo has SOME quarterly share counts (missing ones filled with the latest); the page shows its version.
 # (older) VERSION: fundamentals v5 (8 Dec 2026) = v4 + EPS by quarter even when Yahoo has no quarterly share count (latest share count used).
@@ -36,7 +37,7 @@ import json
 import time
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pandas as pd
 
@@ -187,6 +188,135 @@ def _promoter_nse(sym):
         return [], "NSE failed: %s" % str(e)[:80]
 
 
+XB_PATH = os.path.join(RESULTS_DIR, "nse_xbrl_cache.json")
+STALE_DAYS = 335                    # a half-yearly filing older than this is not used (falls back to Yahoo)
+
+
+def _xb_load():
+    try:
+        with open(XB_PATH) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _xb_values(text):
+    """From an NSE XBRL text: {'reserve': Rs, 'ocf': Rs (year-to-date), 'debt': Rs} - None when a tag is not there."""
+    import re
+    els = re.findall(r"<[\w\-]+:([\w\-]+)([^>]*)>\s*(-?[\d\.]+)\s*</", text)
+    def pick(tag, prefer):
+        best = None
+        for tg, attrs, val in els:
+            if tg != tag:
+                continue
+            m = re.search(r'contextRef="([^"]+)"', attrs)
+            ctx = m.group(1) if m else ""
+            v = _num(val)
+            if v is None:
+                continue
+            if ctx in prefer:
+                return v
+            if best is None:
+                best = v
+        return best
+    other = pick("OtherEquity", ("OneD", "OneI"))
+    if other is None:
+        eq, sc = pick("Equity", ("OneD", "OneI")), pick("EquityShareCapital", ("OneD", "OneI"))
+        other = (eq - sc) if (eq is not None and sc is not None) else None
+    ocf = pick("CashFlowsFromUsedInOperatingActivities", ("FourD", "OneD"))
+    bn, bc = pick("BorrowingsNoncurrent", ("OneD", "OneI")), pick("BorrowingsCurrent", ("OneD", "OneI"))
+    debt = (bn or 0) + (bc or 0) if (bn is not None or bc is not None) else None
+    return {"reserve": other, "ocf": ocf, "debt": debt}
+
+
+def _nse_halfyear(sym, today=None, http=None):
+    """(result dict or None, note). result: {'reserve': latest Rs cr, 'res_t', 'ocf': latest half-year Rs cr, 'ocf_t', 'res_n', 'ocf_n'}.
+    Reserve = 'other equity' of the last 3 half-yearly filings (Sep / Mar). Operating cash flow = true half-year amounts: Sep filing as it is (6 months), Mar filing minus the Sep filing of the same year."""
+    try:
+        today = today or datetime.now()
+        if http is None:
+            import requests
+            s = requests.Session()
+            hd = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36", "Accept": "application/json,text/plain,*/*",
+                  "Accept-Language": "en-US,en;q=0.9", "Referer": "https://www.nseindia.com/"}
+            s.get("https://www.nseindia.com", headers=hd, timeout=15)
+            http = lambda u: s.get(u, headers=hd, timeout=40)
+        rows = []
+        base = "https://www.nseindia.com/api/corporates-financial-results?index=equities&symbol=%s&period=Quarterly" % sym
+        for extra in ("&from_date=%s&to_date=%s" % ((today - timedelta(days=1100)).strftime("%d-%m-%Y"), today.strftime("%d-%m-%Y")), ""):
+            r = http(base + extra)
+            if r.status_code == 200:
+                d = r.json()
+                rows = d if isinstance(d, list) else d.get("data", [])
+                if rows:
+                    break
+        if not rows:
+            return None, "NSE results: no rows"
+        def td(x):
+            try:
+                return datetime.strptime(str(x.get("toDate", "")).strip()[:11], "%d-%b-%Y")
+            except Exception:
+                return None
+        big = [x for x in rows if x.get("relatingTo") in ("Second Quarter", "Fourth Quarter") and str(x.get("xbrl", "")).startswith("http") and td(x)]
+        if not big:
+            return None, "NSE results: no Sep / Mar filing with data file"
+        cons = [x for x in big if x.get("consolidated") == "Consolidated"]
+        use = cons or big                                                         # one basis only: consolidated when the company files it, else standalone
+        bydate = {}
+        for x in sorted(use, key=lambda x: str(x.get("filingDate", ""))):          # a later filing of the same period replaces the earlier one
+            bydate[td(x)] = x
+        dates = sorted(bydate, reverse=True)[:4]
+        if not dates:
+            return None, "NSE results: nothing usable"
+        if (today - dates[0]).days > STALE_DAYS:
+            return None, "NSE results: newest half-year filing is %s - too old, not used" % dates[0].strftime("%b %Y")
+        cache = _xb_load()
+        vals = {}
+        for dt in dates:
+            url = bydate[dt]["xbrl"]
+            v = cache.get(url)
+            if v is None:
+                r = http(url)
+                if r.status_code != 200:
+                    continue
+                v = _xb_values(r.text)
+                cache[url] = v
+            vals[dt] = v
+        try:
+            os.makedirs(RESULTS_DIR, exist_ok=True)
+            with open(XB_PATH + ".tmp", "w") as f:
+                json.dump(cache, f)
+            os.replace(XB_PATH + ".tmp", XB_PATH)
+        except Exception:
+            pass
+        order = [d for d in dates if d in vals]
+        res = [vals[d]["reserve"] for d in order if vals[d].get("reserve") is not None][:3]
+        flows = []
+        for d in order:
+            ocf = vals[d].get("ocf")
+            if ocf is None:
+                continue
+            if d.month <= 3:                                                      # March filing = 12 months: minus the September filing of the same year
+                prev = [k for k in vals if k.year == d.year - 1 and k.month >= 9]
+                pv = vals[prev[0]].get("ocf") if prev else None
+                if pv is None:
+                    continue
+                flows.append(ocf - pv)
+            else:
+                flows.append(ocf)
+        flows = flows[:3]
+        out = {"res_n": len(res), "ocf_n": len(flows)}
+        if res:
+            out["reserve"], out["res_t"] = _cr(res[0]), _series_trend(res)
+        if flows:
+            out["ocf"], out["ocf_t"] = _cr(flows[0]), _series_trend(flows)
+        note = "NSE results %s ... %s (%s)" % (order[-1].strftime("%b %Y"), order[0].strftime("%b %Y"), "consolidated" if cons else "standalone")
+        return out, note
+    except Exception as e:
+        return None, "NSE results failed: %s" % str(e)[:80]
+
+
 def fetch(sym):
     """Reads everything for one stock and returns the record. Never raises (a failed source leaves its fields None and says why in rec['src'])."""
     sym = str(sym).strip().upper()
@@ -279,6 +409,14 @@ def fetch(sym):
             rec["pe"] = round(rec["price"] / e_y[0], 1)
         rec.update(debt=_cr(dv), reserve=_cr(rv), np=_cr(nv), ocf=_cr(ov),
                    eps_t=eps_t, debt_t=debt_t, res_t=res_t, np_t=np_t, sc_t=sc_t, ocf_t=ocf_t)
+    hy, hnote = _nse_halfyear(sym)                                                    # reserve and operating cash flow from NSE half-yearly filings (Yahoo has them yearly only)
+    rec["src"]["NSE results"] = hnote
+    if hy:
+        rec.setdefault("basis", {})
+        if hy.get("res_t") is not None and hy.get("res_n", 0) >= 3:
+            rec["reserve"], rec["res_t"], rec["basis"]["res"] = hy["reserve"], hy["res_t"], "3 half-yrs"
+        if hy.get("ocf_t") is not None and hy.get("ocf_n", 0) >= 3:
+            rec["ocf"], rec["ocf_t"], rec["basis"]["ocf"] = hy["ocf"], hy["ocf_t"], "3 half-yrs"
     pv, note = _promoter_nse(sym)
     rec["src"]["promoter"] = note
     rec["prom"] = pv[0] if pv else None
@@ -408,7 +546,7 @@ def page_html(query=None):
                 "1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. 6 = VERY STRONG, 5 = STRONG, 3-4 = GOOD, net profit and reserve both falling or 2 or fewer = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v8)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v9)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
