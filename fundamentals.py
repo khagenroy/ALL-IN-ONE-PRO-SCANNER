@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v4 (8 Dec 2026) = v3 + TREND OVER THE LAST 3 QUARTERS (as Khagen asked): increasing = each of the last 3 quarters higher than the one before (decreasing = each lower); anything else = MIXED, no point. Where Yahoo has fewer than 3 quarters (Indian balance sheets / cash flows are often half-yearly or yearly) the last 2 yearly figures are used and the page says so.
+# VERSION: fundamentals v5 (8 Dec 2026) = v4 + EPS by quarter even when Yahoo has no quarterly share count (latest share count used).
+# (older) VERSION: fundamentals v4 (8 Dec 2026) = v3 + TREND OVER THE LAST 3 QUARTERS (as Khagen asked): increasing = each of the last 3 quarters higher than the one before (decreasing = each lower); anything else = MIXED, no point. Where Yahoo has fewer than 3 quarters (Indian balance sheets / cash flows are often half-yearly or yearly) the last 2 yearly figures are used and the page says so.
 # (older) VERSION: fundamentals v3 (8 Dec 2026) = v2 + EPS worked out as net profit / shares when Yahoo gives no EPS row; market cap, price from Yahoo's lighter call when the 'info' call is rate limited; book value and PE worked out from the statements.
 # (older) VERSION: fundamentals v2 (8 Dec 2026) = v1 + fixed page error ('Stocks checked so far' table, a stray % sign).
 # (older) VERSION: fundamentals v1 (8 Dec 2026) = NEW FILE (named by Khagen 8 Dec 2026, from his sheet COMPANY_DETAILS_FOR_TRADING.xlsx). The six fundamental checks + grade for a stock. Page /fundamentals (type a stock to check it live).
@@ -241,6 +242,11 @@ def fetch(sym):
                 hq = _colvals(qbal, BSH)
             if not ha:
                 ha = _colvals(bal, BSH)
+            if not hq and nq:                                                   # no quarterly share count: shares barely change, use the latest one for every quarter
+                last = _vals(ha, 1) or _vals(_colvals(bal, BSH), 1)
+                if last:
+                    hq = {c: last[0] for c in nq}
+                    rec["src"]["EPS shares"] = "latest share count used for every quarter"
             eq_, ea_ = _ratio(nq, hq), _ratio(na, ha)
             rec["src"]["EPS"] = "worked out: net profit / shares"
         _e, eps_t, basis["eps"] = _metric(eq_, ea_)
