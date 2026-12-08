@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v7 (8 Dec 2026) = v6 + PROBE page /fundamentals/probe?sym=HFCL (test only: shows what NSE returns for the company's half-yearly / quarterly results and their XBRL file, so reserve and operating cash flow can be read from NSE next). Nothing else changed.
+# VERSION: fundamentals v8 (8 Dec 2026) = v7 + probe now opens the NEWEST Sep / Mar result (the ones that carry the balance sheet and cash flow) and lists the reserve / borrowings / cash-flow tags with values. Test page only.
+# (older) VERSION: fundamentals v7 (8 Dec 2026) = v6 + PROBE page /fundamentals/probe?sym=HFCL (test only: shows what NSE returns for the company's half-yearly / quarterly results and their XBRL file, so reserve and operating cash flow can be read from NSE next). Nothing else changed.
 # (older) VERSION: fundamentals v6 (8 Dec 2026) = v5 + EPS by quarter also when Yahoo has SOME quarterly share counts (missing ones filled with the latest); the page shows its version.
 # (older) VERSION: fundamentals v5 (8 Dec 2026) = v4 + EPS by quarter even when Yahoo has no quarterly share count (latest share count used).
 # (older) VERSION: fundamentals v4 (8 Dec 2026) = v3 + TREND OVER THE LAST 3 QUARTERS (as Khagen asked): increasing = each of the last 3 quarters higher than the one before (decreasing = each lower); anything else = MIXED, no point. Where Yahoo has fewer than 3 quarters (Indian balance sheets / cash flows are often half-yearly or yearly) the last 2 yearly figures are used and the page says so.
@@ -407,7 +408,7 @@ def page_html(query=None):
                 "1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. 6 = VERY STRONG, 5 = STRONG, 3-4 = GOOD, net profit and reserve both falling or 2 or fewer = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v7)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v8)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
@@ -436,60 +437,55 @@ def page_html(query=None):
 
 
 def probe_html(sym):
-    """TEST PAGE: raw look at what NSE gives for a company's financial results (to build the reserve / cash-flow reader on real output)."""
+    """TEST PAGE: raw look at the NEWEST Sep / Mar results of a company on NSE and the reserve / borrowings / cash-flow tags inside their XBRL file."""
     import html as _h
     import re
     out = []
+    sym = str(sym or "").strip().upper()
     try:
         import requests
-        sym = str(sym or "").strip().upper()
         s = requests.Session()
         h = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36", "Accept": "application/json,text/plain,*/*",
              "Accept-Language": "en-US,en;q=0.9", "Referer": "https://www.nseindia.com/"}
         s.get("https://www.nseindia.com", headers=h, timeout=15)
-        first_x = None
-        for period in ("Half-Yearly", "Quarterly"):
-            url = "https://www.nseindia.com/api/corporates-financial-results?index=equities&symbol=%s&period=%s" % (sym, period)
+        r = s.get("https://www.nseindia.com/api/corporates-financial-results?index=equities&symbol=%s&period=Quarterly" % sym, headers=h, timeout=25)
+        out.append("Quarterly list: HTTP %s, %d bytes" % (r.status_code, len(r.content)))
+        d = r.json() if r.status_code == 200 else []
+        rows = d if isinstance(d, list) else d.get("data", [])
+        def fdate(x):
             try:
-                r = s.get(url, headers=h, timeout=25)
-                out.append("== %s : HTTP %s, %d bytes" % (period, r.status_code, len(r.content)))
-                if r.status_code != 200:
-                    out.append(r.text[:200])
-                    continue
-                d = r.json()
-                rows = d if isinstance(d, list) else d.get("data", [])
-                out.append("rows: %d" % len(rows))
-                if rows:
-                    out.append("fields: " + ", ".join(sorted(rows[0].keys())))
-                for x in rows[:4]:
-                    out.append(" | ".join("%s=%s" % (k, str(v)[:70]) for k, v in x.items() if v not in (None, "", "-")))
-                    for k, v in x.items():
-                        if first_x is None and isinstance(v, str) and (v.lower().endswith(".xml") or "xbrl" in v.lower()) and v.startswith("http"):
-                            first_x = v
-            except Exception as e:
-                out.append("== %s failed: %s" % (period, str(e)[:120]))
-        if first_x:
-            out.append("")
-            out.append("== XBRL file: " + first_x)
-            try:
-                r = s.get(first_x, headers=h, timeout=30)
-                out.append("HTTP %s, %d bytes" % (r.status_code, len(r.content)))
-                if r.status_code == 200:
-                    tags = re.findall(r"<(?:[\w\-]+:)?([\w\-]*(?:Reserve|OtherEquity|OperatingActivities|Borrowings|RetainedEarnings)[\w\-]*)[^>]*>([^<]{1,40})<", r.text)
-                    seen = set()
-                    for tg, val in tags:
-                        if (tg, val) not in seen:
-                            seen.add((tg, val))
-                            out.append("  %s = %s" % (tg, val.strip()))
-                        if len(seen) >= 60:
-                            break
-                    if not seen:
-                        out.append("no tag with Reserve / OtherEquity / OperatingActivities / Borrowings found; first 400 chars: " + r.text[:400].replace("\n", " "))
-            except Exception as e:
-                out.append("XBRL read failed: " + str(e)[:120])
+                return datetime.strptime(str(x.get("filingDate", "")).strip()[:11], "%d-%b-%Y")
+            except Exception:
+                return datetime(1970, 1, 1)
+        rows = sorted(rows, key=fdate, reverse=True)
+        out.append("rows: %d (newest first)" % len(rows))
+        for x in rows[:8]:
+            out.append("  filed %s | %s | to %s | %s | %s" % (x.get("filingDate"), x.get("relatingTo"), x.get("toDate"), x.get("consolidated"), x.get("audited")))
+        big = [x for x in rows if x.get("relatingTo") in ("Second Quarter", "Fourth Quarter") and x.get("xbrl", "").startswith("http")]
+        pick = ([x for x in big if x.get("consolidated") == "Consolidated"] or big or [None])[0]
+        if not pick:
+            out.append("No Second / Fourth Quarter result with an XBRL link found.")
         else:
+            url = pick["xbrl"]
             out.append("")
-            out.append("No XBRL link found in the rows above.")
+            out.append("== opening: %s  (%s, to %s, %s)" % (url, pick.get("relatingTo"), pick.get("toDate"), pick.get("consolidated")))
+            r = s.get(url, headers=h, timeout=40)
+            out.append("HTTP %s, %d bytes" % (r.status_code, len(r.content)))
+            if r.status_code == 200:
+                els = re.findall(r"<([\w\-]+):([\w\-]+)([^>]*)>([^<]{1,40})</", r.text)
+                out.append("elements read: %d" % len(els))
+                pat = re.compile(r"Reserve|OtherEquity|Retained|Borrowing|OperatingActivities|Equity$|ShareCapital", re.I)
+                shown = 0
+                for pre, tg, attrs, val in els:
+                    if pat.search(tg) and val.strip():
+                        m = re.search(r'contextRef="([^"]+)"', attrs)
+                        out.append("  %s = %s   [%s]" % (tg, val.strip(), (m.group(1) if m else "")[:40]))
+                        shown += 1
+                        if shown >= 70:
+                            break
+                if not shown:
+                    names = sorted({tg for _p, tg, _a, _v in els})
+                    out.append("no match; first 80 distinct tag names: " + ", ".join(names[:80]))
     except Exception as e:
         out.append("probe failed: %s" % str(e)[:200])
     return ("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Fundamentals probe</title></head>"
