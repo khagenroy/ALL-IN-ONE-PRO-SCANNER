@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v5 (8 Dec 2026) = v4 + EPS by quarter even when Yahoo has no quarterly share count (latest share count used).
+# VERSION: fundamentals v6 (8 Dec 2026) = v5 + EPS by quarter also when Yahoo has SOME quarterly share counts (missing ones filled with the latest); the page shows its version.
+# (older) VERSION: fundamentals v5 (8 Dec 2026) = v4 + EPS by quarter even when Yahoo has no quarterly share count (latest share count used).
 # (older) VERSION: fundamentals v4 (8 Dec 2026) = v3 + TREND OVER THE LAST 3 QUARTERS (as Khagen asked): increasing = each of the last 3 quarters higher than the one before (decreasing = each lower); anything else = MIXED, no point. Where Yahoo has fewer than 3 quarters (Indian balance sheets / cash flows are often half-yearly or yearly) the last 2 yearly figures are used and the page says so.
 # (older) VERSION: fundamentals v3 (8 Dec 2026) = v2 + EPS worked out as net profit / shares when Yahoo gives no EPS row; market cap, price from Yahoo's lighter call when the 'info' call is rate limited; book value and PE worked out from the statements.
 # (older) VERSION: fundamentals v2 (8 Dec 2026) = v1 + fixed page error ('Stocks checked so far' table, a stray % sign).
@@ -242,11 +243,15 @@ def fetch(sym):
                 hq = _colvals(qbal, BSH)
             if not ha:
                 ha = _colvals(bal, BSH)
-            if not hq and nq:                                                   # no quarterly share count: shares barely change, use the latest one for every quarter
-                last = _vals(ha, 1) or _vals(_colvals(bal, BSH), 1)
+            if nq:                                                              # a quarter with no matching share count uses the latest one (shares barely change)
+                last = (_vals(hq, 1) or _vals(ha, 1) or _vals(_colvals(bal, BSH), 1))
                 if last:
-                    hq = {c: last[0] for c in nq}
-                    rec["src"]["EPS shares"] = "latest share count used for every quarter"
+                    miss = [c for c in nq if c not in hq]
+                    if miss:
+                        hq = dict(hq)
+                        for c in miss:
+                            hq[c] = last[0]
+                        rec["src"]["EPS shares"] = "latest share count used for %d quarter(s) without one" % len(miss)
             eq_, ea_ = _ratio(nq, hq), _ratio(na, ha)
             rec["src"]["EPS"] = "worked out: net profit / shares"
         _e, eps_t, basis["eps"] = _metric(eq_, ea_)
@@ -401,7 +406,7 @@ def page_html(query=None):
                 "1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. 6 = VERY STRONG, 5 = STRONG, 3-4 = GOOD, net profit and reserve both falling or 2 or fewer = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals</h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v6)</span></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
