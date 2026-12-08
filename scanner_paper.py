@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: scanner_paper v2 (8 Dec 2026) = v1 + every INTRADAY paper trade is still squared off at 15:10, but the stock is FOLLOWED for the next 3 trading days and a daily row is filled (close / best / worst move in the trade's direction); table on the page + /scanner_paper_follow.csv.
+# VERSION: scanner_paper v3 (8 Dec 2026) = v2 + record() can take a swing trade outside market hours (used by swing_combo.py for the daily signals after the close).
+# (older) VERSION: scanner_paper v2 (8 Dec 2026) = v1 + every INTRADAY paper trade is still squared off at 15:10, but the stock is FOLLOWED for the next 3 trading days and a daily row is filled (close / best / worst move in the trade's direction); table on the page + /scanner_paper_follow.csv.
 # (older) scanner_paper v1 (8 Dec 2026) = NEW FILE. Paper trading INSIDE the scanner, so the Dhan bridge is not needed for it.
 """
 scanner_paper.py - PAPER TRADING of every scanner signal, inside ALL-IN-ONE-PRO-SCANNER   (page: /scanner_paper   csv: /scanner_paper.csv)
@@ -114,7 +115,7 @@ def _key(day, mn):
 
 
 # ------------------------------------------------------------------ open
-def record(url, payload):
+def record(url, payload, any_time=False):
     """Takes one signal that was on its way to the bridge as a paper trade. Never raises. Returns a short text."""
     try:
         sym = str(payload.get("symbol") or "").strip().upper()
@@ -136,7 +137,7 @@ def record(url, payload):
         now = _now()
         day = now.strftime("%Y-%m-%d")
         mn = now.hour * 60 + now.minute
-        if now.weekday() >= 5 or mn < 9 * 60 + 15 or mn > 15 * 60 + 30 or (product == "intraday" and mn >= SQ_MIN):
+        if not (any_time and product == "swing") and (now.weekday() >= 5 or mn < 9 * 60 + 15 or mn > 15 * 60 + 30 or (product == "intraday" and mn >= SQ_MIN)):
             return "paper: market closed (or past the 15:10 intraday cut-off) - not taken"
         qty = max(int(RISK_RS // risk), 1)
         with _lock:

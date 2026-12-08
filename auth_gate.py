@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-# VERSION: auth_gate v+csv11 (8 Dec 2026) = v+csv9 + starts scanner_paper.py (paper trading of every scanner signal inside the scanner, page /scanner_paper) and lists it in the 'Practice trading' tile. Nothing else changed.
+# VERSION: auth_gate v+csv13 (8 Dec 2026) = v+csv12 + starts sma3_cross.py (5-minute candle crossing all 3 SMAs with volume 2x, scanner only, page /sma3_cross) and lists it in the 'Combo / First volume / Carry-over' tile. Nothing else changed.
+# (older) VERSION: auth_gate v+csv12 (8 Dec 2026) = v+csv11 + starts swing_combo.py (STRONG BUY / COMBO BUY / FIRST VOLUME CANDLE on 1-hour and daily candles, page /swing_combo), lists it in the 'Daily scan / Swing / Plan' tile, and the Alerts page has a separate tab 'Swing signals' (every alert whose title starts with SWING, all swing alerts moved there from 'Scanner'). Nothing else changed.
+# (older) VERSION: auth_gate v+csv11 (8 Dec 2026) = v+csv9 + starts scanner_paper.py (paper trading of every scanner signal inside the scanner, page /scanner_paper) and lists it in the 'Practice trading' tile.
 # VERSION: auth_gate v+csv6 (7 Dec 2026) = v+csv5 + the app icon is now the new Pro Scanner logo (radar with candles) instead of the home-page picture. Nothing else changed.
 # VERSION: auth_gate v+csv9 (7 Dec 2026) = v+csv8 + inside the installed app every page except the home page shows a small Home button at the top right corner. Nothing else changed.
 # VERSION: auth_gate v+csv8 (7 Dec 2026) = v+csv7 + every alert is written to the Alerts page BEFORE it is sent to ntfy (it used to be written after ntfy answered, so the page came later than the phone). The old '[PHONE PUSH REFUSED]' extra line is no longer added; a refusal is only logged. Nothing else changed.
@@ -217,7 +219,7 @@ def _feed_icon(title):
     return "\U0001F514"
 
 
-_TOPICS = (("all", "All alerts"), ("scanner", "Scanner"), ("bridge", "Dhan bridge"), ("fno", "F&O scanner"))
+_TOPICS = (("all", "All alerts"), ("scanner", "Scanner"), ("bridge", "Dhan bridge"), ("fno", "F&O scanner"), ("swing", "Swing signals"))
 
 
 def _topic(r):
@@ -227,6 +229,8 @@ def _topic(r):
         return "bridge"
     if t.startswith("[F&O]"):
         return "fno"
+    if t.upper().startswith(("SWING", "[SWING]", "EARLY SWING")):
+        return "swing"
     return "scanner"
 
 
@@ -460,6 +464,16 @@ def install(app):
         scanner_paper.install(app)
     except Exception as _e:
         print("[scanner_paper] not started:", _e, flush=True)
+    try:
+        import swing_combo
+        swing_combo.install(app)
+    except Exception as _e:
+        print("[swing_combo] not started:", _e, flush=True)
+    try:
+        import sma3_cross
+        sma3_cross.install(app)
+    except Exception as _e:
+        print("[sma3_cross] not started:", _e, flush=True)
     _t = alert_topic()
     if _t:
         os.environ["NTFY_TOPIC"] = _t
@@ -670,8 +684,8 @@ def add_menu(app):
         ("Spurt scanners", ["/spurt10", "/spurt10_history", "/zone_touch", "/spurt_daily", "/spurt_daily_follow", "/daily_rej", "/daily_zone", "/daily_weak", "/spurt_flush", "/spurt_red", "/spurt_buy", "/spurt_sweep", "/spurt_sell", "/spurt_paper", "/spurtpb", "/volspurt", "/spz"]),
         ("Spurt10 sections", ["/spurt10_main", "/spurt10_all_in_one_pro_signals", "/spurt10_all_in_one_pro_signals_daily", "/spurt10_early", "/spurt10_ob", "/spurt10_wick", "/spurt10_rejres", "/spurt10_rejsup", "/spurt10_engbull", "/spurt10_engbear", "/spurt10_room", "/spurt10_roomdown", "/spurt10_zsell", "/spurt10_upper", "/spurt10_gap", "/spurt10_orb", "/spurt10_watch", "/spurt10_news", "/spurt10_thin", "/depth"]),
         ("SMA / Trend", ["/sma200", "/sma200now", "/trendnow"]),
-        ("Daily scan / Swing / Plan", ["/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
-        ("Combo / First volume / Carry-over", ["/combo_early", "/combo_carry", "/combo_carry_run", "/combo_plan", "/combo_missed", "/early_follow"]),          # 4 Dec: its own tile (before these were lost in "Other")
+        ("Daily scan / Swing / Plan", ["/swing_combo", "/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
+        ("Combo / First volume / Carry-over", ["/sma3_cross", "/combo_early", "/combo_carry", "/combo_carry_run", "/combo_plan", "/combo_missed", "/early_follow"]),          # 4 Dec: its own tile (before these were lost in "Other")
         ("Practice trading", ["/scanner_paper", "/paper", "/paper/history", "/paper/leaderboard", "/paper/help"]),
         ("OI zones / ORB", ["/oizones", "/oizones_signals", "/orb"]),
         ("Best setups", ["/best", "/bestnow"]),
@@ -932,8 +946,8 @@ def add_alerts_page(app):
                "if(!document.hidden&&document.hasFocus()){put(mx);n=0}document.title=(n?'('+n+') ':'')+base;icon(n>0)}"
                "show();document.addEventListener('visibilitychange',show);window.addEventListener('focus',show);var fresh=false;function poll(){fetch('/alerts?json=1',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(a){if(!a||!a.length)return;var m=Math.max.apply(null,a);if(m>mx){mx=m;T=a;if(!document.hidden&&document.hasFocus()){location.reload()}else{show()}}}).catch(function(){})}setInterval(poll,5000)}catch(e){}})();</script>")
         _today2 = _ist_day(time.time())
-        _cnt = {"all": 0, "scanner": 0, "bridge": 0, "fno": 0}
-        _tsmap = {"scanner": [], "bridge": [], "fno": []}
+        _cnt = {"all": 0, "scanner": 0, "bridge": 0, "fno": 0, "swing": 0}
+        _tsmap = {"scanner": [], "bridge": [], "fno": [], "swing": []}
         for r in _all_rows:
             _tp = _topic(r)
             _tsmap[_tp].append(float(r.get("t", 0) or 0))
@@ -951,7 +965,7 @@ def add_alerts_page(app):
                f"<div class=agt><div class=agside>{side}</div><div class=agmain>__MAIN__</div></div>"
                "<script>(function(){try{var TS=" + json.dumps(_tsmap) + ",SEL=" + json.dumps(sel_t) + ",P='ag-tp-seen-';function mx(a){return a.length?Math.max.apply(null,a):0}"
                "function seen(t){var v=parseFloat(localStorage.getItem(P+t));if(isNaN(v)){v=mx(TS[t]);localStorage.setItem(P+t,String(v))}return v}"
-               "var tot=0;['scanner','bridge','fno'].forEach(function(t){var s=seen(t),n=TS[t].filter(function(v){return v>s}).length;"
+               "var tot=0;['scanner','bridge','fno','swing'].forEach(function(t){var s=seen(t),n=TS[t].filter(function(v){return v>s}).length;"
                "if(SEL==='all'||SEL===t){localStorage.setItem(P+t,String(mx(TS[t])));n=0}tot+=n;"
                "var b=document.querySelector(\"a.agtp[data-t='\"+t+\"'] .agbd\");if(b&&n){b.textContent=n;b.style.display='inline-block'}});"
                "var ba=document.querySelector(\"a.agtp[data-t='all'] .agbd\");if(ba&&tot){ba.textContent=tot;ba.style.display='inline-block'}}catch(e){}})();</script>")
