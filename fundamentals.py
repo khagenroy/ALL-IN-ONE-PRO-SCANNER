@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v3 (8 Dec 2026) = v2 + EPS worked out as net profit / shares when Yahoo gives no EPS row; market cap, price from Yahoo's lighter call when the 'info' call is rate limited; book value and PE worked out from the statements.
+# VERSION: fundamentals v4 (8 Dec 2026) = v3 + TREND OVER THE LAST 3 QUARTERS (as Khagen asked): increasing = each of the last 3 quarters higher than the one before (decreasing = each lower); anything else = MIXED, no point. Where Yahoo has fewer than 3 quarters (Indian balance sheets / cash flows are often half-yearly or yearly) the last 2 yearly figures are used and the page says so.
+# (older) VERSION: fundamentals v3 (8 Dec 2026) = v2 + EPS worked out as net profit / shares when Yahoo gives no EPS row; market cap, price from Yahoo's lighter call when the 'info' call is rate limited; book value and PE worked out from the statements.
 # (older) VERSION: fundamentals v2 (8 Dec 2026) = v1 + fixed page error ('Stocks checked so far' table, a stray % sign).
 # (older) VERSION: fundamentals v1 (8 Dec 2026) = NEW FILE (named by Khagen 8 Dec 2026, from his sheet COMPANY_DETAILS_FOR_TRADING.xlsx). The six fundamental checks + grade for a stock. Page /fundamentals (type a stock to check it live).
 """
@@ -85,6 +86,65 @@ def _row(df, names):
     return None, None
 
 
+def _colvals(df, names):
+    """{column: value} of the first row of the statement that exists (NaN skipped)."""
+    out = {}
+    try:
+        if df is None or getattr(df, "empty", True):
+            return out
+        for nm in names:
+            if nm in df.index:
+                for c in df.columns:
+                    v = _num(df.loc[nm, c])
+                    if v is not None:
+                        out[c] = v
+                return out
+    except Exception:
+        pass
+    return out
+
+
+def _vals(d, n=3):
+    """newest-first list of up to n values from a {column: value} dict."""
+    return [d[c] for c in sorted(d, reverse=True)][:n]
+
+
+def _series_trend(vals, same_fn=None):
+    """vals newest first. 3 values: UP if both steps rise, DOWN if both fall, else MIXED. 2 values: one step. None if fewer."""
+    same_fn = same_fn or (lambda new, old: _trend(new, old))
+    if len(vals) >= 3:
+        s1, s2 = same_fn(vals[1], vals[2]), same_fn(vals[0], vals[1])       # older step, newer step
+        if s1 == "UP" and s2 == "UP":
+            return "UP"
+        if s1 == "DOWN" and s2 == "DOWN":
+            return "DOWN"
+        return "MIXED"
+    if len(vals) == 2:
+        return same_fn(vals[0], vals[1])
+    return None
+
+
+def _metric(qd, ad):
+    """(latest value, trend, basis) from the quarterly dict when it has 3 values, else from the yearly dict (2 values)."""
+    qv = _vals(qd, 3)
+    if len(qv) >= 3:
+        return qv[0], _series_trend(qv), "3 qtrs"
+    av = _vals(ad, 3)
+    if len(av) >= 3:
+        return av[0], _series_trend(av), "3 yrs"
+    if len(av) == 2:
+        return av[0], _series_trend(av), "2 yrs"
+    return (av[0] if av else None), None, "-"
+
+
+def _ratio(nd, dd):
+    out = {}
+    for c in nd:
+        if c in dd and dd[c]:
+            out[c] = nd[c] / dd[c]
+    return out
+
+
 def _cr(v):
     v = _num(v)
     return None if v is None else round(v / 1e7, 2)
@@ -92,7 +152,7 @@ def _cr(v):
 
 # ------------------------------------------------------------------ the data
 def _promoter_nse(sym):
-    """(latest %, previous %, note) from the NSE shareholding pattern. None values when NSE does not answer."""
+    """(list of promoter % newest first (up to 3), note) from the NSE shareholding pattern. None values when NSE does not answer."""
     try:
         import requests
         s = requests.Session()
@@ -101,7 +161,7 @@ def _promoter_nse(sym):
         s.get("https://www.nseindia.com", headers=h, timeout=15)
         r = s.get("https://www.nseindia.com/api/corporate-share-holdings-master?index=equities&symbol=%s" % sym, headers=h, timeout=20)
         if r.status_code != 200:
-            return None, None, "NSE answered HTTP %s" % r.status_code
+            return [], "NSE answered HTTP %s" % r.status_code
         data = r.json()
         rows = []
         for x in (data if isinstance(data, list) else data.get("data", [])):
@@ -115,13 +175,12 @@ def _promoter_nse(sym):
                 continue
             rows.append((t, p))
         rows.sort(reverse=True)
-        if len(rows) >= 2:
-            return rows[0][1], rows[1][1], "NSE shareholding %s vs %s" % (rows[0][0].strftime("%b %Y"), rows[1][0].strftime("%b %Y"))
-        if len(rows) == 1:
-            return rows[0][1], None, "NSE gave only one quarter"
-        return None, None, "NSE gave no promoter rows"
+        if rows:
+            top = rows[:3]
+            return [x[1] for x in top], "NSE shareholding " + " / ".join(x[0].strftime("%b %Y") for x in top) + " (newest first)"
+        return [], "NSE gave no promoter rows"
     except Exception as e:
-        return None, None, "NSE failed: %s" % str(e)[:80]
+        return [], "NSE failed: %s" % str(e)[:80]
 
 
 def fetch(sym):
@@ -162,32 +221,56 @@ def fetch(sym):
                 rec["src"]["yahoo fast_info"] = "failed: %s" % str(e)[:60]
         rec["bv"] = _num(info.get("bookValue"))
         rec["pe"] = _num(info.get("trailingPE"))
-        e1, e0 = _row(inc, ["Diluted EPS", "Basic EPS"])
-        d1, d0 = _row(bal, ["Total Debt"])
-        r1, r0 = _row(bal, ["Retained Earnings"])
-        if r1 is None:
-            r1, r0 = _row(bal, ["Stockholders Equity", "Common Stock Equity"])
-        n1, n0 = _row(inc, ["Net Income", "Net Income Common Stockholders"])
-        s1, s0 = _row(bal, ["Share Issued", "Ordinary Shares Number", "Capital Stock"])
-        o1, o0 = _row(cf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"])
-        h1, h0 = _row(inc, ["Diluted Average Shares", "Basic Average Shares"])
-        if h1 is None:
-            h1, h0 = s1, s0
-        if e1 is None or e0 is None:                                           # no EPS row: EPS = net profit / shares
-            if n1 is not None and n0 is not None and h1 and h0:
-                e1, e0 = n1 / h1, n0 / h0
-                rec["src"]["EPS"] = "worked out: net profit / shares"
-        eq1, _eq0 = _row(bal, ["Stockholders Equity", "Common Stock Equity"])
-        if rec.get("bv") is None and eq1 is not None and h1:
-            rec["bv"] = round(eq1 / h1, 2)
-        if rec.get("pe") is None and rec.get("price") and e1 and e1 > 0:
-            rec["pe"] = round(rec["price"] / e1, 1)
-        rec.update(debt=_cr(d1), reserve=_cr(r1), np=_cr(n1), ocf=_cr(o1),
-                   eps_t=_trend(e1, e0), debt_t=_trend(d1, d0), res_t=_trend(r1, r0), np_t=_trend(n1, n0), sc_t=_trend(s1, s0), ocf_t=_trend(o1, o0))
-    pr1, pr0, note = _promoter_nse(sym)
+        try:
+            qinc, qbal, qcf = t.quarterly_income_stmt, t.quarterly_balance_sheet, t.quarterly_cashflow
+        except Exception as e:
+            qinc = qbal = qcf = None
+            rec["src"]["yahoo quarterly"] = "failed: %s" % str(e)[:60]
+        EPSN, NIN = ["Diluted EPS", "Basic EPS"], ["Net Income", "Net Income Common Stockholders"]
+        SHN = ["Diluted Average Shares", "Basic Average Shares"]
+        BSH = ["Share Issued", "Ordinary Shares Number", "Capital Stock"]
+        RESN, EQN = ["Retained Earnings"], ["Stockholders Equity", "Common Stock Equity"]
+        def both(names, q, a):
+            return _colvals(q, names), _colvals(a, names)
+        basis = {}
+        eq_, ea_ = both(EPSN, qinc, inc)
+        if len(eq_) < 3 and len(ea_) < 2:                                       # no EPS row: EPS = net profit / shares
+            nq, na = both(NIN, qinc, inc)
+            hq, ha = both(SHN, qinc, inc)
+            if not hq:
+                hq = _colvals(qbal, BSH)
+            if not ha:
+                ha = _colvals(bal, BSH)
+            eq_, ea_ = _ratio(nq, hq), _ratio(na, ha)
+            rec["src"]["EPS"] = "worked out: net profit / shares"
+        _e, eps_t, basis["eps"] = _metric(eq_, ea_)
+        dv, debt_t, basis["debt"] = _metric(*both(["Total Debt"], qbal, bal))
+        rq, ra = both(RESN, qbal, bal)
+        if not rq and not ra:
+            rq, ra = both(EQN, qbal, bal)
+        rv, res_t, basis["res"] = _metric(rq, ra)
+        nv, np_t, basis["np"] = _metric(*both(NIN, qinc, inc))
+        ov, ocf_t, basis["ocf"] = _metric(*both(["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"], qcf, cf))
+        _s, sc_t, basis["sc"] = _metric(*both(BSH, qbal, bal))
+        rec["basis"] = basis
+        # book value and PE from the latest yearly figures when Yahoo 'info' did not give them
+        h_y = _vals(_colvals(inc, SHN) or _colvals(bal, BSH), 1)
+        e_y = _vals(_colvals(inc, EPSN), 1)
+        if not e_y:
+            n_y = _vals(_colvals(inc, NIN), 1)
+            e_y = [n_y[0] / h_y[0]] if (n_y and h_y and h_y[0]) else []
+        eq_y = _vals(_colvals(bal, EQN), 1)
+        if rec.get("bv") is None and eq_y and h_y and h_y[0]:
+            rec["bv"] = round(eq_y[0] / h_y[0], 2)
+        if rec.get("pe") is None and rec.get("price") and e_y and e_y[0] > 0:
+            rec["pe"] = round(rec["price"] / e_y[0], 1)
+        rec.update(debt=_cr(dv), reserve=_cr(rv), np=_cr(nv), ocf=_cr(ov),
+                   eps_t=eps_t, debt_t=debt_t, res_t=res_t, np_t=np_t, sc_t=sc_t, ocf_t=ocf_t)
+    pv, note = _promoter_nse(sym)
     rec["src"]["promoter"] = note
-    rec["prom"] = pr1
-    rec["prom_t"] = None if pr1 is None or pr0 is None else ("SAME" if abs(pr1 - pr0) < PROMOTER_SAME_PP else ("UP" if pr1 > pr0 else "DOWN"))
+    rec["prom"] = pv[0] if pv else None
+    rec["prom_t"] = _series_trend(pv, lambda new, old: None if new is None or old is None else ("SAME" if abs(new - old) < PROMOTER_SAME_PP else ("UP" if new > old else "DOWN")))
+    rec.setdefault("basis", {})["prom"] = "3 qtrs" if len(pv) >= 3 else ("2 qtrs" if len(pv) == 2 else "-")
     if rec.get("prom") is None and info.get("heldPercentInsiders") is not None:           # fallback: today's insider % (no trend)
         rec["prom"] = round(float(info["heldPercentInsiders"]) * 100.0, 2)
         rec["src"]["promoter"] = (note + "; today's insider % from Yahoo (no trend)")
@@ -254,7 +337,7 @@ def get(sym, max_wait=None, refresh=False):
         with _lock:
             d = _load()
             r = d.get(sym)
-            if r and not refresh and time.time() - r.get("t", 0) < TTL_DAYS * 86400 and r.get("known", 0) >= 1:
+            if r and not refresh and time.time() - r.get("t", 0) < TTL_DAYS * 86400 and r.get("known", 0) >= 1 and r.get("basis"):                       # older saved records (yearly rule) have no basis: read again
                 return r
         rec = fetch(sym)
         with _lock:
@@ -283,8 +366,15 @@ def _arrow(t, good):
         return "<span style='color:#888'>-</span>"
     if t == "SAME":
         return "<span style='color:#aaa'>same</span>"
+    if t == "MIXED":
+        return "<span style='color:#ffb300'>mixed</span>"
     ok = (t == good)
     return "<span style='color:%s'>%s</span>" % ("#3ddc84" if ok else "#ff6b6b", "increasing" if t == "UP" else "decreasing")
+
+
+def _tb(r, key, tkey, good):
+    b = (r.get("basis") or {}).get(key, "")
+    return _arrow(r.get(tkey), good) + ((" <span style='color:#889;font-size:12px'>(%s)</span>" % b) if (b and b != "-" and r.get(tkey) is not None) else "")
 
 
 def _f(v, nd=2):
@@ -302,7 +392,7 @@ def page_html(query=None):
                "font-size:14px;text-align:right}th{background:#1b2230}td:nth-child(1){text-align:left}.m{color:#aab;font-size:13px;margin:6px 0 12px}a{color:#6cb6ff}input,button{padding:6px 10px;font-size:14px}</style>")
         head = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fundamentals</title>' + css + "</head><body>"
         rule = ("The six checks of your sheet COMPANY_DETAILS_FOR_TRADING: EPS increasing, debt DEcreasing, reserve increasing, net profit increasing, promoter holding increasing, operating cash flow increasing. "
-                "1 point each. 6 = VERY STRONG, 5 = STRONG, 3-4 = GOOD, net profit and reserve both falling or 2 or fewer = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
+                "1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. 6 = VERY STRONG, 5 = STRONG, 3-4 = GOOD, net profit and reserve both falling or 2 or fewer = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
         out = head + "<h2>Fundamentals</h2><div class='m'>%s</div>%s" % (rule, form)
@@ -316,9 +406,9 @@ def page_html(query=None):
                         "<tr><td>EPS</td><td>-</td><td>%s</td></tr><tr><td>Debt (Cr)</td><td>%s</td><td>%s</td></tr><tr><td>Reserve (Cr)</td><td>%s</td><td>%s</td></tr>"
                         "<tr><td>Net profit (Cr)</td><td>%s</td><td>%s</td></tr><tr><td>Promoter holding %%</td><td>%s</td><td>%s</td></tr>"
                         "<tr><td>Operating cash flow (Cr)</td><td>%s</td><td>%s</td></tr><tr><td>Share capital</td><td>-</td><td>%s</td></tr></table>"
-                        % (_arrow(r.get("eps_t"), "UP"), _f(r.get("debt")), _arrow(r.get("debt_t"), "DOWN"), _f(r.get("reserve")), _arrow(r.get("res_t"), "UP"),
-                           _f(r.get("np")), _arrow(r.get("np_t"), "UP"), _f(r.get("prom")), _arrow(r.get("prom_t"), "UP"), _f(r.get("ocf")), _arrow(r.get("ocf_t"), "UP"),
-                           _arrow(r.get("sc_t"), "UP")))
+                        % (_tb(r, "eps", "eps_t", "UP"), _f(r.get("debt")), _tb(r, "debt", "debt_t", "DOWN"), _f(r.get("reserve")), _tb(r, "res", "res_t", "UP"),
+                           _f(r.get("np")), _tb(r, "np", "np_t", "UP"), _f(r.get("prom")), _tb(r, "prom", "prom_t", "UP"), _f(r.get("ocf")), _tb(r, "ocf", "ocf_t", "UP"),
+                           _tb(r, "sc", "sc_t", "UP")))
                 out += ("<table><tr><th>Market cap (Cr)</th><th>Price</th><th>Book value</th><th>PE</th><th>Reserve / debt</th></tr><tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr></table>"
                         % (_f(r.get("mcap"), 0), _f(r.get("price")), _f(r.get("bv")), _f(r.get("pe")), _f(r.get("r2d"))))
                 out += "<div class='m'>Sources: " + "; ".join("%s: %s" % (_h.escape(k), _h.escape(str(v))) for k, v in r["src"].items()) + "</div>"
