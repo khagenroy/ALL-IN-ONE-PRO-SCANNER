@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v6 (8 Dec 2026) = v5 + EPS by quarter also when Yahoo has SOME quarterly share counts (missing ones filled with the latest); the page shows its version.
+# VERSION: fundamentals v7 (8 Dec 2026) = v6 + PROBE page /fundamentals/probe?sym=HFCL (test only: shows what NSE returns for the company's half-yearly / quarterly results and their XBRL file, so reserve and operating cash flow can be read from NSE next). Nothing else changed.
+# (older) VERSION: fundamentals v6 (8 Dec 2026) = v5 + EPS by quarter also when Yahoo has SOME quarterly share counts (missing ones filled with the latest); the page shows its version.
 # (older) VERSION: fundamentals v5 (8 Dec 2026) = v4 + EPS by quarter even when Yahoo has no quarterly share count (latest share count used).
 # (older) VERSION: fundamentals v4 (8 Dec 2026) = v3 + TREND OVER THE LAST 3 QUARTERS (as Khagen asked): increasing = each of the last 3 quarters higher than the one before (decreasing = each lower); anything else = MIXED, no point. Where Yahoo has fewer than 3 quarters (Indian balance sheets / cash flows are often half-yearly or yearly) the last 2 yearly figures are used and the page says so.
 # (older) VERSION: fundamentals v3 (8 Dec 2026) = v2 + EPS worked out as net profit / shares when Yahoo gives no EPS row; market cap, price from Yahoo's lighter call when the 'info' call is rate limited; book value and PE worked out from the statements.
@@ -406,7 +407,7 @@ def page_html(query=None):
                 "1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. 6 = VERY STRONG, 5 = STRONG, 3-4 = GOOD, net profit and reserve both falling or 2 or fewer = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v6)</span></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v7)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
@@ -434,10 +435,74 @@ def page_html(query=None):
         return "<p>Fundamentals page error: %s</p>" % _h.escape(str(e))
 
 
+def probe_html(sym):
+    """TEST PAGE: raw look at what NSE gives for a company's financial results (to build the reserve / cash-flow reader on real output)."""
+    import html as _h
+    import re
+    out = []
+    try:
+        import requests
+        sym = str(sym or "").strip().upper()
+        s = requests.Session()
+        h = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36", "Accept": "application/json,text/plain,*/*",
+             "Accept-Language": "en-US,en;q=0.9", "Referer": "https://www.nseindia.com/"}
+        s.get("https://www.nseindia.com", headers=h, timeout=15)
+        first_x = None
+        for period in ("Half-Yearly", "Quarterly"):
+            url = "https://www.nseindia.com/api/corporates-financial-results?index=equities&symbol=%s&period=%s" % (sym, period)
+            try:
+                r = s.get(url, headers=h, timeout=25)
+                out.append("== %s : HTTP %s, %d bytes" % (period, r.status_code, len(r.content)))
+                if r.status_code != 200:
+                    out.append(r.text[:200])
+                    continue
+                d = r.json()
+                rows = d if isinstance(d, list) else d.get("data", [])
+                out.append("rows: %d" % len(rows))
+                if rows:
+                    out.append("fields: " + ", ".join(sorted(rows[0].keys())))
+                for x in rows[:4]:
+                    out.append(" | ".join("%s=%s" % (k, str(v)[:70]) for k, v in x.items() if v not in (None, "", "-")))
+                    for k, v in x.items():
+                        if first_x is None and isinstance(v, str) and (v.lower().endswith(".xml") or "xbrl" in v.lower()) and v.startswith("http"):
+                            first_x = v
+            except Exception as e:
+                out.append("== %s failed: %s" % (period, str(e)[:120]))
+        if first_x:
+            out.append("")
+            out.append("== XBRL file: " + first_x)
+            try:
+                r = s.get(first_x, headers=h, timeout=30)
+                out.append("HTTP %s, %d bytes" % (r.status_code, len(r.content)))
+                if r.status_code == 200:
+                    tags = re.findall(r"<(?:[\w\-]+:)?([\w\-]*(?:Reserve|OtherEquity|OperatingActivities|Borrowings|RetainedEarnings)[\w\-]*)[^>]*>([^<]{1,40})<", r.text)
+                    seen = set()
+                    for tg, val in tags:
+                        if (tg, val) not in seen:
+                            seen.add((tg, val))
+                            out.append("  %s = %s" % (tg, val.strip()))
+                        if len(seen) >= 60:
+                            break
+                    if not seen:
+                        out.append("no tag with Reserve / OtherEquity / OperatingActivities / Borrowings found; first 400 chars: " + r.text[:400].replace("\n", " "))
+            except Exception as e:
+                out.append("XBRL read failed: " + str(e)[:120])
+        else:
+            out.append("")
+            out.append("No XBRL link found in the rows above.")
+    except Exception as e:
+        out.append("probe failed: %s" % str(e)[:200])
+    return ("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Fundamentals probe</title></head>"
+            "<body style='font-family:Arial;background:#0f1218;color:#e6e9ef;margin:12px'><h3>NSE results probe (test only): %s</h3>"
+            "<form method=get><input name=sym value='%s'> <button>Probe</button></form><pre style='white-space:pre-wrap;font-size:12px'>%s</pre></body></html>"
+            % (_h.escape(sym), _h.escape(sym), _h.escape("\n".join(out))))
+
+
 def install(app=None):
     try:
         if app is not None and not any(r.rule == "/fundamentals" for r in app.url_map.iter_rules()):
             from flask import request
             app.add_url_rule("/fundamentals", "fundamentals_page", lambda: page_html((request.args.get("sym") or "").strip().upper() or None))
+            app.add_url_rule("/fundamentals/probe", "fundamentals_probe", lambda: probe_html((request.args.get("sym") or "HFCL")))
     except Exception as e:
         log.warning("fundamentals install failed: %s", e)
