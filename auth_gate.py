@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# VERSION: auth_gate v+csv11 (8 Dec 2026) = v+csv9 + starts scanner_paper.py (paper trading of every scanner signal inside the scanner, page /scanner_paper) and lists it in the 'Practice trading' tile. Nothing else changed.
 # VERSION: auth_gate v+csv6 (7 Dec 2026) = v+csv5 + the app icon is now the new Pro Scanner logo (radar with candles) instead of the home-page picture. Nothing else changed.
 # VERSION: auth_gate v+csv9 (7 Dec 2026) = v+csv8 + inside the installed app every page except the home page shows a small Home button at the top right corner. Nothing else changed.
 # VERSION: auth_gate v+csv8 (7 Dec 2026) = v+csv7 + every alert is written to the Alerts page BEFORE it is sent to ntfy (it used to be written after ntfy answered, so the page came later than the phone). The old '[PHONE PUSH REFUSED]' extra line is no longer added; a refusal is only logged. Nothing else changed.
@@ -454,6 +455,11 @@ def _notify_links(name, rec):
 
 def install(app):
     _capture_ntfy()
+    try:
+        import scanner_paper
+        scanner_paper.install(app)
+    except Exception as _e:
+        print("[scanner_paper] not started:", _e, flush=True)
     _t = alert_topic()
     if _t:
         os.environ["NTFY_TOPIC"] = _t
@@ -666,7 +672,7 @@ def add_menu(app):
         ("SMA / Trend", ["/sma200", "/sma200now", "/trendnow"]),
         ("Daily scan / Swing / Plan", ["/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
         ("Combo / First volume / Carry-over", ["/combo_early", "/combo_carry", "/combo_carry_run", "/combo_plan", "/combo_missed", "/early_follow"]),          # 4 Dec: its own tile (before these were lost in "Other")
-        ("Practice trading", ["/paper", "/paper/history", "/paper/leaderboard", "/paper/help"]),
+        ("Practice trading", ["/scanner_paper", "/paper", "/paper/history", "/paper/leaderboard", "/paper/help"]),
         ("OI zones / ORB", ["/oizones", "/oizones_signals", "/orb"]),
         ("Best setups", ["/best", "/bestnow"]),
         ("Scanner / Swing / Gainers", ["/scanner", "/swing", "/gainers"]),
