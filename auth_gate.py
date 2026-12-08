@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: auth_gate v+csv13 (8 Dec 2026) = v+csv12 + starts sma3_cross.py (5-minute candle crossing all 3 SMAs with volume 2x, scanner only, page /sma3_cross) and lists it in the 'Combo / First volume / Carry-over' tile. Nothing else changed.
+# VERSION: auth_gate v+csv14 (8 Dec 2026) = v+csv13 + lists /fundamentals in the Swing tile. Nothing else changed.
+# (older) VERSION: auth_gate v+csv13 (8 Dec 2026) = v+csv12 + starts sma3_cross.py (5-minute candle crossing all 3 SMAs with volume 2x, scanner only, page /sma3_cross) and lists it in the 'Combo / First volume / Carry-over' tile. Nothing else changed.
 # (older) VERSION: auth_gate v+csv12 (8 Dec 2026) = v+csv11 + starts swing_combo.py (STRONG BUY / COMBO BUY / FIRST VOLUME CANDLE on 1-hour and daily candles, page /swing_combo), lists it in the 'Daily scan / Swing / Plan' tile, and the Alerts page has a separate tab 'Swing signals' (every alert whose title starts with SWING, all swing alerts moved there from 'Scanner'). Nothing else changed.
 # (older) VERSION: auth_gate v+csv11 (8 Dec 2026) = v+csv9 + starts scanner_paper.py (paper trading of every scanner signal inside the scanner, page /scanner_paper) and lists it in the 'Practice trading' tile.
 # VERSION: auth_gate v+csv6 (7 Dec 2026) = v+csv5 + the app icon is now the new Pro Scanner logo (radar with candles) instead of the home-page picture. Nothing else changed.
@@ -684,7 +685,7 @@ def add_menu(app):
         ("Spurt scanners", ["/spurt10", "/spurt10_history", "/zone_touch", "/spurt_daily", "/spurt_daily_follow", "/daily_rej", "/daily_zone", "/daily_weak", "/spurt_flush", "/spurt_red", "/spurt_buy", "/spurt_sweep", "/spurt_sell", "/spurt_paper", "/spurtpb", "/volspurt", "/spz"]),
         ("Spurt10 sections", ["/spurt10_main", "/spurt10_all_in_one_pro_signals", "/spurt10_all_in_one_pro_signals_daily", "/spurt10_early", "/spurt10_ob", "/spurt10_wick", "/spurt10_rejres", "/spurt10_rejsup", "/spurt10_engbull", "/spurt10_engbear", "/spurt10_room", "/spurt10_roomdown", "/spurt10_zsell", "/spurt10_upper", "/spurt10_gap", "/spurt10_orb", "/spurt10_watch", "/spurt10_news", "/spurt10_thin", "/depth"]),
         ("SMA / Trend", ["/sma200", "/sma200now", "/trendnow"]),
-        ("Daily scan / Swing / Plan", ["/swing_combo", "/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
+        ("Daily scan / Swing / Plan", ["/swing_combo", "/fundamentals", "/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
         ("Combo / First volume / Carry-over", ["/sma3_cross", "/combo_early", "/combo_carry", "/combo_carry_run", "/combo_plan", "/combo_missed", "/early_follow"]),          # 4 Dec: its own tile (before these were lost in "Other")
         ("Practice trading", ["/scanner_paper", "/paper", "/paper/history", "/paper/leaderboard", "/paper/help"]),
         ("OI zones / ORB", ["/oizones", "/oizones_signals", "/orb"]),

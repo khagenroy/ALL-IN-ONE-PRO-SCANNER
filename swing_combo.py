@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: swing_combo v2 (8 Dec 2026) = v1 + NO EXTRA DHAN CALLS: the candles the swing page (60-minute) and the daily scan have just downloaded are reused (kept in memory a few minutes); a stock is downloaded here only if they have not done it.
+# VERSION: swing_combo v3 (8 Dec 2026) = v2 + FUNDAMENTALS: every new signal gets the six checks of your sheet (fundamentals.py): grade + points shown on the page, in the CSV and in the alert. Tick box on the page: 'no paper trade for VERY WEAK companies' (ON). Signals are never hidden.
+# (older) VERSION: swing_combo v2 (8 Dec 2026) = v1 + NO EXTRA DHAN CALLS: the candles the swing page (60-minute) and the daily scan have just downloaded are reused (kept in memory a few minutes); a stock is downloaded here only if they have not done it.
 # (older) VERSION: swing_combo v1 (8 Dec 2026) = NEW FILE. STRONG BUY, COMBO BUY and FIRST VOLUME CANDLE BUY on the 1-HOUR and DAILY candles (swing). Page /swing_combo, CSV /swing_combo.csv.
 """
 swing_combo.py - the three SPURT COMBO / FIRST VOLUME signals on the 1-hour and the daily chart (named by Khagen 8 Dec 2026)
@@ -31,6 +32,30 @@ log = logging.getLogger("swing_combo")
 IST = timezone(timedelta(hours=5, minutes=30))
 
 ON = True
+FILTER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'results', 'swing_fund_filter.json')
+
+
+def _skip_weak():
+    # tick box (default ON): no paper trade for VERY WEAK companies; the signal is still shown and alerted
+    try:
+        with open(FILTER_PATH) as f:
+            return bool(json.load(f).get('skip_weak', True))
+    except Exception:
+        return True
+
+
+def _fund(r):
+    try:
+        import fundamentals
+        f = fundamentals.get(r['symbol'])
+        if f:
+            r['fund'] = f.get('grade', '')
+            r['fpts'] = '%s/%s' % (f.get('points', 0), f.get('known', 0))
+            r['fpe'] = f.get('pe')
+            r['fprom'] = f.get('prom')
+    except Exception as e:
+        log.warning('swing_combo fundamentals failed: %s', e)
+
 FV_MULT = 10.0
 FV_CLOSE_PCT = 60.0
 FV_QUIET = 20                      # candles before the signal candle with no spurt of FV_MULT x
@@ -189,6 +214,8 @@ def _add(rows, tf, sym, kind, cand, entry, sl, vx, note):
 
 def _paper(r):
     try:
+        if r.get('fund') == 'VERY WEAK' and _skip_weak():
+            return
         import scanner_paper
         scanner_paper.record("/swing_buy/swing_combo", {"symbol": r["symbol"], "side": "buy", "price": r["entry"], "sl": r["sl"], "t1": r["t1"], "t2": r["t2"],
                                                          "tf": r["tf"], "signal": "%s %s" % (r["kind"], r["tf"])}, any_time=True)
@@ -199,7 +226,7 @@ def _paper(r):
 def _alert(items, tf):
     try:
         import auth_gate
-        lines = ["%s Rs %.2f  SL %.2f (%.1f%%)  T1 %.2f  %s" % (r["symbol"], r["entry"], r["sl"], r["risk_pct"], r["t1"], r["kind"]) for r in items[:MAX_ALERT_LINES]]
+        lines = ["%s Rs %.2f  SL %.2f (%.1f%%)  T1 %.2f  %s" % (r["symbol"], r["entry"], r["sl"], r["risk_pct"], r["t1"], r["kind"] + ((" | " + r["fund"] + " " + r["fpts"]) if r.get("fund") else "")) for r in items[:MAX_ALERT_LINES]]
         if len(items) > MAX_ALERT_LINES:
             lines.append("... and %d more on /swing_combo" % (len(items) - MAX_ALERT_LINES))
         title = "SWING %s BUY - %d new (%s)" % ("1-HOUR" if tf == "60m" else "DAILY", len(items), ", ".join(sorted({r["kind"] for r in items})))
@@ -262,6 +289,10 @@ def run_scan(tf, label=""):
             with _lock:
                 _save(rows)
             for r in fresh:
+                _fund(r)
+            with _lock:
+                _save(rows)
+            for r in fresh:
                 _paper(r)
             _alert(fresh, tf)
         _st.update(last="%s %s IST (%s) - %d new" % (_now().strftime("%Y-%m-%d %H:%M"), tf, label or "scan", len(fresh)), msg="finished")
@@ -315,8 +346,25 @@ def install(app=None):
             app.add_url_rule("/swing_combo", "swing_combo_page", lambda: page_html())
             app.add_url_rule("/swing_combo.csv", "swing_combo_csv", _csv)
             app.add_url_rule("/swing_combo/run", "swing_combo_run", _run_now)
+            app.add_url_rule("/swing_combo/fund_filter", "swing_combo_ff", _ff)
+            try:
+                import fundamentals
+                fundamentals.install(app)
+            except Exception as e:
+                log.warning("fundamentals not started: %s", e)
     except Exception as e:
         log.warning("swing_combo install failed: %s", e)
+
+
+def _ff():
+    from flask import request, redirect
+    try:
+        os.makedirs(os.path.dirname(FILTER_PATH), exist_ok=True)
+        with open(FILTER_PATH, "w") as f:
+            json.dump({"skip_weak": request.args.get("on", "1") == "1"}, f)
+    except Exception as e:
+        log.warning("swing_combo filter save failed: %s", e)
+    return redirect("/swing_combo")
 
 
 def _run_now():
@@ -328,7 +376,7 @@ def _run_now():
 
 def _csv():
     from flask import Response
-    cols = ["day", "time", "tf", "kind", "symbol", "candle", "entry", "sl", "risk_pct", "t1", "t2", "vx", "note"]
+    cols = ["day", "time", "tf", "kind", "symbol", "candle", "entry", "sl", "risk_pct", "t1", "t2", "vx", "fund", "fpts", "fpe", "fprom", "note"]
     rows = sorted(_load(), key=lambda r: (r["day"], r["time"]), reverse=True)
     df = pd.DataFrame([{c: r.get(c) for c in cols} for r in rows], columns=cols)
     return Response(df.to_csv(index=False), mimetype="text/csv",
@@ -348,11 +396,12 @@ def page_html():
                 "daily candles once after the close (16:10). Every signal is also an alert on the Alerts page and a paper swing trade (/scanner_paper, up to 10 days). No real order.")
         st = "Last scan: %s &middot; now: %s" % (_h.escape(_st["last"]), _h.escape(_st["msg"]) + ((" (%d / %d)" % (_st["done"], _st["total"])) if _st["on"] else ""))
         links = '<div class="m"><a href="/swing_combo.csv">download CSV</a> &middot; <a href="/swing_combo/run">scan the 1-hour candles now</a> &middot; <a href="/scanner_paper">paper trades</a> &middot; %s</div>' % st
+        links += ('<div class="m"><label><input type="checkbox" %s onchange="location=\'/swing_combo/fund_filter?on=\'+(this.checked?1:0)"> no paper trade for VERY WEAK companies (signal still shown) &middot; <a href="/fundamentals">fundamentals check</a></label></div>' % ("checked" if _skip_weak() else ""))
         body = ""
         for r in rows:
-            body += ("<tr><td>%s %s</td><td>%s</td><td><b>%s</b></td><td>%s</td><td>%s</td><td>%.2f</td><td>%.2f</td><td>%.2f%%</td><td>%.2f</td><td>%.2f</td><td>%sx</td><td style='text-align:left'>%s</td></tr>"
-                     % (r["day"], r["time"], r["tf"], _h.escape(r["symbol"]), _h.escape(r["kind"]), _h.escape(str(r["candle"])), r["entry"], r["sl"], r["risk_pct"], r["t1"], r["t2"], r["vx"], _h.escape(r.get("note", ""))))
-        tbl = ("<table><tr><th>Found</th><th>TF</th><th>Symbol</th><th>Signal</th><th>Candle</th><th>Entry</th><th>SL</th><th>Risk</th><th>T1</th><th>T2</th><th>Volume</th><th>Note</th></tr>%s</table>" % body) if body else "<p>No signal yet.</p>"
+            body += ("<tr><td>%s %s</td><td>%s</td><td><b>%s</b></td><td>%s</td><td>%s</td><td>%.2f</td><td>%.2f</td><td>%.2f%%</td><td>%.2f</td><td>%.2f</td><td>%sx</td><td style='text-align:left'><b>%s</b> %s</td><td style='text-align:left'>%s</td></tr>"
+                     % (r["day"], r["time"], r["tf"], _h.escape(r["symbol"]), _h.escape(r["kind"]), _h.escape(str(r["candle"])), r["entry"], r["sl"], r["risk_pct"], r["t1"], r["t2"], r["vx"], _h.escape(r.get("fund", "-")), _h.escape(r.get("fpts", "")), _h.escape(r.get("note", ""))))
+        tbl = ("<table><tr><th>Found</th><th>TF</th><th>Symbol</th><th>Signal</th><th>Candle</th><th>Entry</th><th>SL</th><th>Risk</th><th>T1</th><th>T2</th><th>Volume</th><th>Fundamentals</th><th>Note</th></tr>%s</table>" % body) if body else "<p>No signal yet.</p>"
         return head + "<h2>Swing 1-hour / daily: STRONG BUY, COMBO BUY, FIRST VOLUME CANDLE</h2><div class='m'>%s</div>%s%s</body></html>" % (rule, links, tbl)
     except Exception as e:
         return "<p>Swing combo page error: %s</p>" % _h.escape(str(e))
