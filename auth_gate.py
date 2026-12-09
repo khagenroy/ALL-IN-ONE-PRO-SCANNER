@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: auth_gate v+csv15 (8 Dec 2026) = v+csv14 + starts order_wins.py (new NSE orders with amount, client and fundamentals, page /order_wins) and lists it in the Swing tile. Nothing else changed.
+# VERSION: auth_gate v+csv16 (9 Dec 2026) = v+csv15 + no more dead-end pages in the app: (1) a page that breaks now shows a friendly 'Something went wrong' page with Home and Back buttons plus the page address and the error line (instead of the bare 'Internal Server Error'); (2) a CSV/download link that has no data yet ('No closed paper trade yet.') now opens as a normal page with the top bar (Home) and a Back button. No scan, alert, signal or CSV content changed.
+# (older) VERSION: auth_gate v+csv15 (8 Dec 2026) = v+csv14 + starts order_wins.py (new NSE orders with amount, client and fundamentals, page /order_wins) and lists it in the Swing tile. Nothing else changed.
 # (older) VERSION: auth_gate v+csv14 (8 Dec 2026) = v+csv13 + lists /fundamentals in the Swing tile. Nothing else changed.
 # (older) VERSION: auth_gate v+csv13 (8 Dec 2026) = v+csv12 + starts sma3_cross.py (5-minute candle crossing all 3 SMAs with volume 2x, scanner only, page /sma3_cross) and lists it in the 'Combo / First volume / Carry-over' tile. Nothing else changed.
 # (older) VERSION: auth_gate v+csv12 (8 Dec 2026) = v+csv11 + starts swing_combo.py (STRONG BUY / COMBO BUY / FIRST VOLUME CANDLE on 1-hour and daily candles, page /swing_combo), lists it in the 'Daily scan / Swing / Plan' tile, and the Alerts page has a separate tab 'Swing signals' (every alert whose title starts with SWING, all swing alerts moved there from 'Scanner'). Nothing else changed.
@@ -1031,12 +1032,37 @@ def add_theme(app):
           "s.textContent='html{background:'+(dark?'#0b0f16':'#e8edf5')+'!important}body{background:transparent!important}'+(plain?'body{color:#e6e9ef!important;font:16px system-ui,Arial,sans-serif!important;padding:18px!important}':'');if(!dark)document.documentElement.style.setProperty('--agov','rgba(236,241,248,.90)');"
           "document.head.appendChild(s)}catch(e){}})();</script>")
 
+    @app.errorhandler(500)
+    def _err500(e):
+        import traceback, logging
+        orig = getattr(e, "original_exception", None) or e
+        logging.getLogger("auth_gate").error("Page error on %s: %s", request.path, "".join(traceback.format_exception(type(orig), orig, orig.__traceback__))[-3000:])
+        line = escape(("%s: %s" % (type(orig).__name__, orig))[:300])
+        body = ("<!doctype html><html><head><title>Something went wrong - Pro Scanner</title></head><body>"
+                "<h2>&#9888;&#65039; Something went wrong on this page</h2>"
+                "<p>The page could not be shown. Your scans and alerts are still running. Please go back or to Home.</p>"
+                "<p><a href='javascript:history.back()' style='display:inline-block;padding:10px 18px;border:1px solid #3a7bd5;border-radius:18px;color:#e8edf2;"
+                "text-decoration:none;margin-right:8px'>&#8592; Back</a><a href='/' style='display:inline-block;padding:10px 18px;background:#3a7bd5;"
+                "border-radius:18px;color:#fff;text-decoration:none'>&#127968; Home</a></p>"
+                "<p style='margin-top:26px;font-size:13px;opacity:.75'>For a fix, send a screenshot of this box:<br>Page: <b>" + escape(request.path) +
+                "</b><br>Error: " + line + "</p></body></html>")
+        return Response(body, status=500, mimetype="text/html")
+
     @app.after_request
     def _theme(resp):
         try:
-            if resp.status_code not in (200, 404) or resp.mimetype != "text/html" or resp.direct_passthrough or request.path.endswith((".csv", ".json")) or request.path == "/health":
+            if (300 <= resp.status_code < 400) or resp.mimetype != "text/html" or resp.direct_passthrough or request.path == "/health":
                 return resp
             html = resp.get_data(as_text=True)
+            if request.path.endswith((".csv", ".json", ".txt")):
+                # a download link answered with a short text message (no data yet) instead of a file: show it as a page with Home / Back
+                if len(html) > 2000 or "<" in html:
+                    return resp
+                html = ("<!doctype html><html><head><title>Pro Scanner</title></head><body><p style='font-size:17px'>" + escape(html) +
+                        "</p><p><a href='javascript:history.back()' style='display:inline-block;padding:9px 16px;border:1px solid #3a7bd5;border-radius:18px;"
+                        "color:#e8edf2;text-decoration:none;margin-right:8px'>&#8592; Back</a><a href='/' style='display:inline-block;padding:9px 16px;"
+                        "background:#3a7bd5;border-radius:18px;color:#fff;text-decoration:none'>&#127968; Home</a></p></body></html>")
+                resp.set_data(html)
             _h2 = _pwa_inject(html)
             if "ag-theme" in html or "name=ag-own" in html:
                 if _h2 != html:
