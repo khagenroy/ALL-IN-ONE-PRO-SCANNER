@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# VERSION: scanner token renew v1 (12 Dec 2026) = the stock scanner renews its OWN Dhan token about every 12 hours (08:00 and 20:00 IST), no manual paste.
+# VERSION: scanner token renew v2 (12 Dec 2026) = v1 + the admin page /admin/token_renew (status, ?run=1 renews now) = the stock scanner renews its OWN Dhan token about every 12 hours (08:00 and 20:00 IST), no manual paste.
 """SELF-RENEWING DHAN TOKEN for the scanner (same idea as the bridge v7.21).
 
 A Dhan token lives exactly 24 hours. Dhan lets a still-working token ask for a new one (GET /v2/RenewToken); the old one then stops working.
@@ -227,6 +227,30 @@ def try_once(source="timer"):
     except Exception as e:
         log.error("token renew error: %s", e)
         return "error: %s" % str(e)[:80]
+
+
+def status():
+    """What the admin page shows. Never contains the token."""
+    st = _load() if _dir() else {}
+    at = float(st.get("renewed_at") or 0)
+    left = round(VALID_HOURS - (time.time() - at) / 3600.0, 1) if at else None
+    return {"renew_on": RENEW_ON, "data_disk": bool(_dir()), "now_ist": _now().strftime("%H:%M:%S"), "renews_at": [MORNING_HHMM, EVENING_HHMM],
+            "using_renewed_token": bool(_renewed(st)) if st else False, "renewed_at_ist": st.get("renewed_hm"), "renewed_day": st.get("renewed_day"),
+            "hours_left_in_renewed_token": left, "tries_today": st.get("tries") if st.get("try_day") == _now().strftime("%Y-%m-%d") else 0,
+            "max_tries_per_day": MAX_TRIES_PER_DAY, "last_try_ist": st.get("last_try_hm"), "last_result": st.get("last_result")}
+
+
+def install(app):
+    """Admin-only page /admin/token_renew (auth_gate already keeps /admin pages for the admin). ?run=1 = renew once now (counts as a try)."""
+    from flask import jsonify, request
+
+    def view():
+        out = {}
+        if request.args.get("run") == "1":
+            out["this_call_result"] = try_once("manual")
+        out.update(status())
+        return jsonify(out)
+    app.add_url_rule("/admin/token_renew", "admin_token_renew", view, methods=["GET"])
 
 
 def _due(st, hm):
