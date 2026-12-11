@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# VERSION: scanner token renew v2 (12 Dec 2026) = v1 + the admin page /admin/token_renew (status, ?run=1 renews now) = the stock scanner renews its OWN Dhan token about every 12 hours (08:00 and 20:00 IST), no manual paste.
+# VERSION: scanner token renew v3 (12 Dec 2026) = v2 + alerts also go straight to the Alerts page when no phone topic is saved; the status page shows last_alert and token fingerprints (8 characters of a hash, never the token) to prove the renewed token differs from the one in Render = the stock scanner renews its OWN Dhan token about every 12 hours (08:00 and 20:00 IST), no manual paste.
 """SELF-RENEWING DHAN TOKEN for the scanner (same idea as the bridge v7.21).
 
 A Dhan token lives exactly 24 hours. Dhan lets a still-working token ask for a new one (GET /v2/RenewToken); the old one then stops working.
@@ -77,22 +77,45 @@ def _save(d):
     os.replace(tmp, _path())
 
 
+def _note_alert(res):
+    """Remember what happened to the last alert (shown on /admin/token_renew as last_alert)."""
+    try:
+        if _dir():
+            st = _load()
+            st["last_alert"] = _now().strftime("%d %b %H:%M:%S") + " - " + res
+            _save(st)
+    except Exception:
+        pass
+
+
 def _notify(title, body, prio="urgent"):
-    """Phone alert + the Alerts page (auth_gate copies every ntfy post to its feed)."""
+    """Alert on the Alerts page (always) and on the phone (when an ntfy topic is saved). The phone post goes through auth_gate's wrapper, which also writes the Alerts page;
+    with no topic the Alerts page is written directly. What happened is kept in last_alert."""
+    res = ""
     try:
         topic = ""
         try:
             import auth_gate
             topic = auth_gate.alert_topic()
-        except Exception:
+        except Exception as e:
+            res = "auth_gate: %s; " % str(e)[:60]
             topic = os.environ.get("NTFY_TOPIC", "").strip()
-        if not topic:
+        if topic:
+            r = requests.post("https://ntfy.sh/" + topic, data=body.encode("utf-8"), timeout=8,
+                              headers={"Title": title.encode("ascii", "ignore").decode(), "Priority": "urgent" if prio == "urgent" else "default"})
+            res += "ntfy HTTP %s" % getattr(r, "status_code", "?")
+        else:
+            try:
+                import auth_gate
+                auth_gate._feed_add(title, body, prio)
+                res += "no ntfy topic - written to the Alerts page only"
+            except Exception as e:
+                res += "no ntfy topic and the Alerts page failed: %s" % str(e)[:80]
             log.warning("token renew alert (no ntfy topic): %s - %s", title, body)
-            return
-        requests.post("https://ntfy.sh/" + topic, data=body.encode("utf-8"), timeout=8,
-                      headers={"Title": title.encode("ascii", "ignore").decode(), "Priority": "urgent" if prio == "urgent" else "default"})
     except Exception as e:
+        res += "alert error: %s" % str(e)[:100]
         log.warning("token renew alert failed: %s", e)
+    _note_alert(res)
 
 
 def _apply(token):
@@ -237,7 +260,9 @@ def status():
     return {"renew_on": RENEW_ON, "data_disk": bool(_dir()), "now_ist": _now().strftime("%H:%M:%S"), "renews_at": [MORNING_HHMM, EVENING_HHMM],
             "using_renewed_token": bool(_renewed(st)) if st else False, "renewed_at_ist": st.get("renewed_hm"), "renewed_day": st.get("renewed_day"),
             "hours_left_in_renewed_token": left, "tries_today": st.get("tries") if st.get("try_day") == _now().strftime("%Y-%m-%d") else 0,
-            "max_tries_per_day": MAX_TRIES_PER_DAY, "last_try_ist": st.get("last_try_hm"), "last_result": st.get("last_result")}
+            "max_tries_per_day": MAX_TRIES_PER_DAY, "last_try_ist": st.get("last_try_hm"), "last_result": st.get("last_result"), "last_alert": st.get("last_alert"),
+            "saved_token_fingerprint": st.get("fp"), "render_token_fingerprint": _fp(_seed["env"]),
+            "saved_token_differs_from_render_token": (bool(st.get("fp")) and st.get("fp") != _fp(_seed["env"]))}
 
 
 def install(app):
