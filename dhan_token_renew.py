@@ -1,0 +1,286 @@
+# -*- coding: utf-8 -*-
+# VERSION: scanner token renew v1 (12 Dec 2026) = the stock scanner renews its OWN Dhan token about every 12 hours (08:00 and 20:00 IST), no manual paste.
+"""SELF-RENEWING DHAN TOKEN for the scanner (same idea as the bridge v7.21).
+
+A Dhan token lives exactly 24 hours. Dhan lets a still-working token ask for a new one (GET /v2/RenewToken); the old one then stops working.
+So this module renews while the token is still valid: at 20:00 and again at 08:00 IST (the token is then about 12 hours old, never expired).
+The new token is saved on the results disk (/var/data) FIRST, then pushed into the running scanner (environment + every module that holds
+DHAN_ACCESS_TOKEN), so nothing needs a restart. The token in Render is only the seed: the first time (no saved token) it is renewed at once.
+
+Safe by design:
+- No data disk -> it does NOTHING (a renewed token could not be kept over a restart) and sends one alert.
+- A failed renewal never overwrites anything; it sends an alert and tries again after 30 minutes (max 3 tries a day).
+- Several workers: only one renews at a time (file lock); the others pick the new token up from the file within a minute.
+- Never prints or shows the token anywhere.
+Started by gunicorn.conf.py (nothing in app.py is changed). RENEW_ON = False switches it off.
+"""
+import os
+import sys
+import json
+import time
+import logging
+import threading
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import requests
+
+log = logging.getLogger("tokenrenew")
+IST = ZoneInfo("Asia/Kolkata")
+
+RENEW_ON = True
+EVENING_HHMM = "20:00"
+MORNING_HHMM = "08:00"
+MORNING_UNTIL_HHMM = "12:00"
+MAX_TRIES_PER_DAY = 3
+RETRY_MINUTES = 30
+VALID_HOURS = 23.0
+BASE = os.environ.get("DHAN_BASE_URL", "https://api.dhan.co/v2").rstrip("/")
+
+_started = {"on": False}
+_seed = {"env": os.environ.get("DHAN_ACCESS_TOKEN", "")}   # what Render gave at start
+
+
+def _now():
+    return datetime.now(IST)
+
+
+def _dir():
+    for d in ("/var/data", "/data"):
+        if os.path.isdir(d) and os.access(d, os.W_OK):
+            return d
+    return ""
+
+
+def _path():
+    return os.path.join(_dir(), "scanner_token_renew.json")
+
+
+def _fp(t):
+    import hashlib
+    return hashlib.sha256((t or "").encode()).hexdigest()[:8] if t else ""
+
+
+def _load():
+    try:
+        with open(_path(), "r") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save(d):
+    tmp = _path() + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(d, f)
+    os.replace(tmp, _path())
+
+
+def _notify(title, body, prio="urgent"):
+    """Phone alert + the Alerts page (auth_gate copies every ntfy post to its feed)."""
+    try:
+        topic = ""
+        try:
+            import auth_gate
+            topic = auth_gate.alert_topic()
+        except Exception:
+            topic = os.environ.get("NTFY_TOPIC", "").strip()
+        if not topic:
+            log.warning("token renew alert (no ntfy topic): %s - %s", title, body)
+            return
+        requests.post("https://ntfy.sh/" + topic, data=body.encode("utf-8"), timeout=8,
+                      headers={"Title": title.encode("ascii", "ignore").decode(), "Priority": "urgent" if prio == "urgent" else "default"})
+    except Exception as e:
+        log.warning("token renew alert failed: %s", e)
+
+
+def _apply(token):
+    """Make the running scanner use this token: environment + every loaded module that keeps DHAN_ACCESS_TOKEN."""
+    if not token:
+        return
+    os.environ["DHAN_ACCESS_TOKEN"] = token
+    for name, mod in list(sys.modules.items()):
+        try:
+            if mod is not None and isinstance(getattr(mod, "DHAN_ACCESS_TOKEN", None), str):
+                setattr(mod, "DHAN_ACCESS_TOKEN", token)
+        except Exception:
+            pass
+
+
+def _proxies():
+    p = os.environ.get("DHAN_PROXY_URL", "").strip()
+    return {"https": p, "http": p} if p else None
+
+
+def _cid():
+    return os.environ.get("DHAN_CLIENT_ID", "").strip()
+
+
+def _probe(token):
+    """True = Dhan accepts the token, False = Dhan rejects it, None = could not tell."""
+    try:
+        r = requests.get(BASE + "/fundlimit", headers={"access-token": token, "client-id": _cid(), "Content-Type": "application/json"},
+                         timeout=15, proxies=_proxies())
+        if r.status_code in (401, 403):
+            return False
+        if r.ok:
+            return True
+        return None
+    except Exception:
+        return None
+
+
+def _extract(body):
+    if isinstance(body, dict):
+        for k, v in body.items():
+            if str(k).lower().replace("_", "") in ("accesstoken", "token") and isinstance(v, str) and len(v) > 20:
+                return v.strip()
+        for v in body.values():
+            if isinstance(v, dict):
+                x = _extract(v)
+                if x:
+                    return x
+    return ""
+
+
+def _renewed(st=None):
+    """The saved renewed token if it is younger than VALID_HOURS, else ''."""
+    st = _load() if st is None else st
+    t = st.get("token") or ""
+    at = float(st.get("renewed_at") or 0)
+    return t if t and 0 < time.time() - at < VALID_HOURS * 3600 else ""
+
+
+def _current():
+    return _renewed() or os.environ.get("DHAN_ACCESS_TOKEN", "")
+
+
+def try_once(source="timer"):
+    """One renewal attempt, under a file lock so only one worker does it. Returns a short text. Never raises."""
+    try:
+        if not _dir():
+            return "no disk"
+        import fcntl
+        lk = open(os.path.join(_dir(), "scanner_token_renew.lock"), "w")
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return "another worker is renewing"
+        try:
+            st = _load()
+            today = _now().strftime("%Y-%m-%d")
+            if st.get("try_day") != today:
+                st["try_day"], st["tries"] = today, 0
+            if int(st.get("tries") or 0) >= MAX_TRIES_PER_DAY:
+                return "limit: %d tries already made today" % MAX_TRIES_PER_DAY
+            if time.time() - float(st.get("last_try") or 0) < RETRY_MINUTES * 60 and source == "timer":
+                return "waiting"
+            st["tries"] = int(st.get("tries") or 0) + 1
+            st["last_try"] = time.time()
+            st["last_try_hm"] = _now().strftime("%H:%M:%S")
+            _save(st)
+            cur = _current()
+            if not cur:
+                st["last_result"] = "no token"; _save(st)
+                _notify("[Scanner] TOKEN RENEWAL FAILED - no token", "The scanner has no Dhan token to renew. Put a fresh token in Render (scanner) now.")
+                return "no token"
+            if _probe(cur) is False:
+                st["last_result"] = "token not working"; _save(st)
+                _notify("[Scanner] TOKEN RENEWAL FAILED - token not working", "Dhan already rejects the token the scanner uses, so it cannot be renewed. Generate a new token on Dhan Web (name DHAN-SCANNER) and put it in the scanner's Render now.")
+                return "token not working"
+            try:
+                r = requests.get(BASE + "/RenewToken", headers={"access-token": cur, "dhanClientId": _cid(), "client-id": _cid(), "Content-Type": "application/json"},
+                                 timeout=25, proxies=_proxies())
+            except Exception as e:
+                st["last_result"] = "network error"; _save(st)
+                _notify("[Scanner] Token renewal could not reach Dhan", "%s. It is tried again in %d minutes. The old token still works." % (str(e)[:100], RETRY_MINUTES))
+                return "network error"
+            try:
+                body = r.json()
+            except Exception:
+                body = {}
+            if not r.ok:
+                st["last_result"] = "refused %s" % r.status_code; _save(st)
+                _notify("[Scanner] TOKEN RENEWAL REFUSED by Dhan", "HTTP %s: %s. The old token still works. Tried again in %d min if tries are left." % (r.status_code, str(body)[:140], RETRY_MINUTES))
+                return "refused %s" % r.status_code
+            new = _extract(body)
+            if not new:
+                st["last_result"] = "no token in answer"; _save(st)
+                _notify("[Scanner] Token renewal: Dhan answered without a token", "Dhan said OK but gave no token. The old token still works.")
+                return "no token in answer"
+            st.update(token=new, renewed_at=time.time(), renewed_day=today, renewed_hm=_now().strftime("%H:%M:%S"), fp=_fp(new),
+                      env_seen=_fp(_seed["env"]), last_result="renewed")
+            _save(st)                                                # the old token is dead now: SAVE FIRST
+            _apply(new)
+            ok = _probe(new)
+            if ok is True:
+                _notify("[Scanner] Token renewed", "Dhan gave a new token and it works. The scanner keeps it on its own disk. Nothing to do. Renewed again about every 12 hours (08:00 and 20:00).", "default")
+            else:
+                _notify("[Scanner] Token renewed but NOT confirmed", "Dhan gave a new token but the test call did not confirm it. It is saved; watch the scanner data.")
+            return "renewed"
+        finally:
+            try:
+                fcntl.flock(lk, fcntl.LOCK_UN); lk.close()
+            except Exception:
+                pass
+    except Exception as e:
+        log.error("token renew error: %s", e)
+        return "error: %s" % str(e)[:80]
+
+
+def _due(st, hm):
+    age = time.time() - float(st.get("renewed_at") or 0)
+    if not _renewed(st):
+        return True                                     # nothing renewed yet (or too old): start / restart the chain now
+    if EVENING_HHMM <= hm < "23:59" and age > 11 * 3600:
+        return True
+    if MORNING_HHMM <= hm < MORNING_UNTIL_HHMM and age > 12 * 3600:
+        return True
+    return False
+
+
+def _loop():
+    time.sleep(90)
+    told_nodisk = False
+    while True:
+        try:
+            if RENEW_ON:
+                if not _dir():
+                    if not told_nodisk:
+                        told_nodisk = True
+                        _notify("[Scanner] Token renewal OFF - no data disk", "The scanner has no persistent disk (/var/data), so it cannot keep a renewed token. Renewal is switched off; paste a fresh Dhan token in Render each day as before.")
+                else:
+                    st = _load()
+                    env = os.environ.get("DHAN_ACCESS_TOKEN", "")
+                    seed = _seed["env"]
+                    # a different token was put in Render after the renewal started
+                    if seed and st.get("env_seen") and _fp(seed) != st.get("env_seen"):
+                        if _renewed(st) and _probe(st["token"]) is False:
+                            st["renewed_at"] = 0                 # the renewed one is dead -> start from the new Render token
+                            _apply(seed)
+                        st["env_seen"] = _fp(seed)
+                        _save(st)
+                    renewed = _renewed(st)
+                    if renewed and env != renewed:               # another worker renewed: take the new token
+                        _apply(renewed)
+                    if _due(st, _now().strftime("%H:%M")):
+                        try_once("timer")
+        except Exception as e:
+            log.error("token renew loop error: %s", e)
+        time.sleep(60)
+
+
+def start():
+    """Start once per worker (called from gunicorn.conf.py). Uses the saved token at once, so a restart never goes back to a dead Render token."""
+    if _started["on"] or not RENEW_ON:
+        return
+    _started["on"] = True
+    try:
+        if _dir():
+            t = _renewed()
+            if t:
+                _apply(t)
+    except Exception:
+        pass
+    threading.Thread(target=_loop, daemon=True, name="scanner-token-renew").start()

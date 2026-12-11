@@ -1,3 +1,4 @@
+# VERSION: 12 Dec 2026 - scanner token renewal started from here (dhan_token_renew.py), nothing else changed.
 # CHANGED 2 Dec 2026 (memory): these loops now start OFF by default - gainers, volspurt, spurtpb, sma200, confluence studies, spurt_daily, oizones, orb, invest, spz, gap_open (not used). Switch one back on with its env var = true.
 """
 ALL IN ONE PRO Live Scanner - standalone Flask app, separate repo/service
@@ -1755,6 +1756,11 @@ try:                                                            # ADDED: practic
     paper_app.install(app)
 except Exception as _pe:
     logging.getLogger("paper").warning(f"Practice trading not started: {_pe}")
+try:                                                            # ADDED 12 Dec 2026: the scanner renews its own Dhan token every ~12 hours (dhan_token_renew.py; gunicorn.conf.py starts it too - a second start in the same process does nothing)
+    import dhan_token_renew
+    dhan_token_renew.start()
+except Exception as _te:
+    logging.getLogger("tokenrenew").warning(f"Token renewal not started: {_te}")
 auth_gate.add_menu(app)   # "/" home page that lists every page after login
 
 
