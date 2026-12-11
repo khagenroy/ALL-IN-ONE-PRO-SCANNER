@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: scanner token renew v3 (12 Dec 2026) = v2 + alerts also go straight to the Alerts page when no phone topic is saved; the status page shows last_alert and token fingerprints (8 characters of a hash, never the token) to prove the renewed token differs from the one in Render = the stock scanner renews its OWN Dhan token about every 12 hours (08:00 and 20:00 IST), no manual paste.
+# VERSION: scanner token renew v4 (12 Dec 2026) = alerts go through the scanner's own alert route (early_follow.relay_alert: Alerts page + Telegram + phone push), the route the bridge alerts use; ntfy only as a fallback; the status page shows last_alert
+# (v3: = v2 + alerts also go straight to the Alerts page when no phone topic is saved; the status page shows last_alert and token fingerprints (8 characters of a hash, never the token) to prove the renewed token differs from the one in Render = the stock scanner renews its OWN Dhan token about every 12 hours (08:00 and 20:00 IST), no manual paste.
 """SELF-RENEWING DHAN TOKEN for the scanner (same idea as the bridge v7.21).
 
 A Dhan token lives exactly 24 hours. Dhan lets a still-working token ask for a new one (GET /v2/RenewToken); the old one then stops working.
@@ -89,32 +90,35 @@ def _note_alert(res):
 
 
 def _notify(title, body, prio="urgent"):
-    """Alert on the Alerts page (always) and on the phone (when an ntfy topic is saved). The phone post goes through auth_gate's wrapper, which also writes the Alerts page;
-    with no topic the Alerts page is written directly. What happened is kept in last_alert."""
+    """Alert through the scanner's own alert route (early_follow.relay_alert = Alerts page + Telegram + phone push), the same one the bridge's alerts use.
+    Fallback if that is not available: ntfy + the Alerts page. What happened is kept in last_alert."""
     res = ""
     try:
-        topic = ""
+        import early_follow
+        early_follow.relay_alert("Scanner", title.replace("[Scanner] ", "", 1), body, "high" if prio == "urgent" else "default")
+        res = "sent through the scanner's alert route (Alerts page + Telegram + phone push)"
+    except Exception as e:
+        res = "relay not available (%s); " % str(e)[:60]
         try:
-            import auth_gate
-            topic = auth_gate.alert_topic()
-        except Exception as e:
-            res = "auth_gate: %s; " % str(e)[:60]
-            topic = os.environ.get("NTFY_TOPIC", "").strip()
-        if topic:
-            r = requests.post("https://ntfy.sh/" + topic, data=body.encode("utf-8"), timeout=8,
-                              headers={"Title": title.encode("ascii", "ignore").decode(), "Priority": "urgent" if prio == "urgent" else "default"})
-            res += "ntfy HTTP %s" % getattr(r, "status_code", "?")
-        else:
+            topic = ""
+            try:
+                import auth_gate
+                topic = auth_gate.alert_topic()
+            except Exception:
+                topic = os.environ.get("NTFY_TOPIC", "").strip()
+            if topic:
+                r = requests.post("https://ntfy.sh/" + topic, data=body.encode("utf-8"), timeout=8,
+                                  headers={"Title": title.encode("ascii", "ignore").decode(), "Priority": "urgent" if prio == "urgent" else "default"})
+                res += "ntfy HTTP %s" % getattr(r, "status_code", "?")
             try:
                 import auth_gate
                 auth_gate._feed_add(title, body, prio)
-                res += "no ntfy topic - written to the Alerts page only"
-            except Exception as e:
-                res += "no ntfy topic and the Alerts page failed: %s" % str(e)[:80]
-            log.warning("token renew alert (no ntfy topic): %s - %s", title, body)
-    except Exception as e:
-        res += "alert error: %s" % str(e)[:100]
-        log.warning("token renew alert failed: %s", e)
+                res += ", Alerts page written"
+            except Exception as e2:
+                res += ", Alerts page failed: %s" % str(e2)[:60]
+        except Exception as e3:
+            res += "alert error: %s" % str(e3)[:100]
+            log.warning("token renew alert failed: %s", e3)
     _note_alert(res)
 
 
