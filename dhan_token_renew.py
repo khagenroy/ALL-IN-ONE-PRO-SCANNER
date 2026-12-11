@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# VERSION: scanner token renew v4 (12 Dec 2026) = alerts go through the scanner's own alert route (early_follow.relay_alert: Alerts page + Telegram + phone push), the route the bridge alerts use; ntfy only as a fallback; the status page shows last_alert
+# VERSION: scanner token renew v5 (12 Dec 2026) = v4 + a token older than 20 hours is renewed at any time of day, and the renewal call uses the saved token until it is 23.8 hours old (it could fall back to the dead Render token between 23 and 24 hours); v4: alerts through the scanner's own alert route (Alerts page + Telegram + phone push)
 # (v3: = v2 + alerts also go straight to the Alerts page when no phone topic is saved; the status page shows last_alert and token fingerprints (8 characters of a hash, never the token) to prove the renewed token differs from the one in Render = the stock scanner renews its OWN Dhan token about every 12 hours (08:00 and 20:00 IST), no manual paste.
 """SELF-RENEWING DHAN TOKEN for the scanner (same idea as the bridge v7.21).
 
@@ -183,6 +183,14 @@ def _current():
     return _renewed() or os.environ.get("DHAN_ACCESS_TOKEN", "")
 
 
+def _renewal_token(st):
+    """The token to renew: the saved one while it is younger than 23.8 hours (Dhan's token lives 24 hours - between 23 and 23.8 hours it is still good for the renewal call), else Render's."""
+    t, at = st.get("token") or "", float(st.get("renewed_at") or 0)
+    if t and 0 < time.time() - at < 23.8 * 3600:
+        return t
+    return os.environ.get("DHAN_ACCESS_TOKEN", "")
+
+
 def try_once(source="timer"):
     """One renewal attempt, under a file lock so only one worker does it. Returns a short text. Never raises."""
     try:
@@ -207,7 +215,7 @@ def try_once(source="timer"):
             st["last_try"] = time.time()
             st["last_try_hm"] = _now().strftime("%H:%M:%S")
             _save(st)
-            cur = _current()
+            cur = _renewal_token(st)
             if not cur:
                 st["last_result"] = "no token"; _save(st)
                 _notify("[Scanner] TOKEN RENEWAL FAILED - no token", "The scanner has no Dhan token to renew. Put a fresh token in Render (scanner) now.")
@@ -286,6 +294,8 @@ def _due(st, hm):
     age = time.time() - float(st.get("renewed_at") or 0)
     if not _renewed(st):
         return True                                     # nothing renewed yet (or too old): start / restart the chain now
+    if age > 20 * 3600:
+        return True                                     # safety net: a token that is 20 hours old is renewed at any time of day (e.g. the tries of the day were used up earlier)
     if EVENING_HHMM <= hm < "23:59" and age > 11 * 3600:
         return True
     if MORNING_HHMM <= hm < MORNING_UNTIL_HHMM and age > 12 * 3600:
