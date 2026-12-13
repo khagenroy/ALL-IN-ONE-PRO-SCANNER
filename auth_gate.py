@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: auth_gate v+csv16 (9 Dec 2026) = v+csv15 + no more dead-end pages in the app: (1) a page that breaks now shows a friendly 'Something went wrong' page with Home and Back buttons plus the page address and the error line (instead of the bare 'Internal Server Error'); (2) a CSV/download link that has no data yet ('No closed paper trade yet.') now opens as a normal page with the top bar (Home) and a Back button. No scan, alert, signal or CSV content changed.
+# VERSION: auth_gate v+csv17 (13 Dec 2026) = v+csv16 + starts box_watch.py (BOX WATCH, record only, page /box_watch) and weekly_csv.py (one weekly ZIP of every CSV page, page /weekly_csv) and lists both in the Combo / First volume tile. Nothing else changed.
+# (older) VERSION: auth_gate v+csv16 (9 Dec 2026) = v+csv15 + no more dead-end pages in the app: (1) a page that breaks now shows a friendly 'Something went wrong' page with Home and Back buttons plus the page address and the error line (instead of the bare 'Internal Server Error'); (2) a CSV/download link that has no data yet ('No closed paper trade yet.') now opens as a normal page with the top bar (Home) and a Back button. No scan, alert, signal or CSV content changed.
 # (older) VERSION: auth_gate v+csv15 (8 Dec 2026) = v+csv14 + starts order_wins.py (new NSE orders with amount, client and fundamentals, page /order_wins) and lists it in the Swing tile. Nothing else changed.
 # (older) VERSION: auth_gate v+csv14 (8 Dec 2026) = v+csv13 + lists /fundamentals in the Swing tile. Nothing else changed.
 # (older) VERSION: auth_gate v+csv13 (8 Dec 2026) = v+csv12 + starts sma3_cross.py (5-minute candle crossing all 3 SMAs with volume 2x, scanner only, page /sma3_cross) and lists it in the 'Combo / First volume / Carry-over' tile. Nothing else changed.
@@ -478,6 +479,16 @@ def install(app):
     except Exception as _e:
         print("[sma3_cross] not started:", _e, flush=True)
     try:
+        import box_watch
+        box_watch.install(app)
+    except Exception as _e:
+        print("[box_watch] not started:", _e, flush=True)
+    try:
+        import weekly_csv
+        weekly_csv.install(app)
+    except Exception as _e:
+        print("[weekly_csv] not started:", _e, flush=True)
+    try:
         import order_wins
         order_wins.install(app)
     except Exception as _e:
@@ -693,7 +704,7 @@ def add_menu(app):
         ("Spurt10 sections", ["/spurt10_main", "/spurt10_all_in_one_pro_signals", "/spurt10_all_in_one_pro_signals_daily", "/spurt10_early", "/spurt10_ob", "/spurt10_wick", "/spurt10_rejres", "/spurt10_rejsup", "/spurt10_engbull", "/spurt10_engbear", "/spurt10_room", "/spurt10_roomdown", "/spurt10_zsell", "/spurt10_upper", "/spurt10_gap", "/spurt10_orb", "/spurt10_watch", "/spurt10_news", "/spurt10_thin", "/depth"]),
         ("SMA / Trend", ["/sma200", "/sma200now", "/trendnow"]),
         ("Daily scan / Swing / Plan", ["/swing_combo", "/fundamentals", "/order_wins", "/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
-        ("Combo / First volume / Carry-over", ["/sma3_cross", "/combo_early", "/combo_carry", "/combo_carry_run", "/combo_plan", "/combo_missed", "/early_follow"]),          # 4 Dec: its own tile (before these were lost in "Other")
+        ("Combo / First volume / Carry-over", ["/sma3_cross", "/box_watch", "/weekly_csv", "/combo_early", "/combo_carry", "/combo_carry_run", "/combo_plan", "/combo_missed", "/early_follow"]),          # 4 Dec: its own tile (before these were lost in "Other")
         ("Practice trading", ["/scanner_paper", "/paper", "/paper/history", "/paper/leaderboard", "/paper/help"]),
         ("OI zones / ORB", ["/oizones", "/oizones_signals", "/orb"]),
         ("Best setups", ["/best", "/bestnow"]),
