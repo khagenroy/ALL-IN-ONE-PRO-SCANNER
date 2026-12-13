@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# VERSION: box_watch v1 (13 Dec 2026) = NEW FILE (named by Khagen 13 Dec 2026: "box watch on alerted stocks, any box, pressure recorded, paper only, no bridge"). RECORD ONLY: no order, no phone alert, no bridge.
+# VERSION: box_watch v2 (13 Dec 2026) = v1 without importing spurt10_live at start (that early import made the old Alert register page win on /alerts). v1 = NEW FILE (named by Khagen 13 Dec 2026: "box watch on alerted stocks, any box, pressure recorded, paper only, no bridge"). RECORD ONLY: no order, no phone alert, no bridge.
 """
 box_watch.py - BOX WATCH (5-minute), record only, paper only
 
@@ -60,15 +60,7 @@ SQ_RANGE = 0.35                                  # each candle range <= this par
 SQ_EDGE = 0.35                                   # closes in the top (buy) / bottom (sell) 35% of the box
 RES_NEAR_R = 1.0                                 # a level within this many box heights of the box edge is 'near'
 
-def _data_dir():
-    try:
-        import spurt10_live as sw
-        return sw.RESULTS_DIR
-    except Exception:
-        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
-
-
-RESULTS_DIR = _data_dir()
+RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")      # the same folder as spurt10_live.RESULTS_DIR (app.py links it to the disk); spurt10_live is NOT imported here on purpose
 PATH = os.path.join(RESULTS_DIR, "box_watch.json")
 _lock = threading.RLock()
 _st = {"msg": "-", "last": "-", "watch": 0, "fetched": 0}

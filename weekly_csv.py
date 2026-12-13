@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# VERSION: weekly_csv v2 (13 Dec 2026) = v1 with the daily copy at 20:30 (after the last scan of the day) and a catch-up until 09:10 next morning. v1 = NEW FILE (named by Khagen 13 Dec 2026: "make it for weekly download"). Reads the existing CSV pages only; changes no scanner, no bridge, no order.
+# VERSION: weekly_csv v3 (13 Dec 2026) = v2 without importing spurt10_live (that early import made the old Alert register page win on /alerts). v2 = v1 with the daily copy at 20:30 (after the last scan of the day) and a catch-up until 09:10 next morning. v1 = NEW FILE (named by Khagen 13 Dec 2026: "make it for weekly download"). Reads the existing CSV pages only; changes no scanner, no bridge, no order.
 """
 weekly_csv.py - ONE weekly download of every CSV of the scanner
 
@@ -37,11 +37,7 @@ KEEP_DAYS = 14                     # days kept on the disk
 WEEK_DAYS = 7                      # days in the weekly ZIP
 MAX_BYTES = 60 * 1024 * 1024       # one file larger than this is not copied
 
-try:
-    import spurt10_live as _sw
-    RESULTS_DIR = _sw.RESULTS_DIR
-except Exception:
-    RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
+RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")      # the same folder as spurt10_live.RESULTS_DIR (app.py links it to the disk); spurt10_live is NOT imported here on purpose
 ARCH = os.path.join(RESULTS_DIR, "csv_archive")
 
 _lock = threading.RLock()
