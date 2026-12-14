@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: box_watch v2 (13 Dec 2026) = v1 without importing spurt10_live at start (that early import made the old Alert register page win on /alerts). v1 = NEW FILE (named by Khagen 13 Dec 2026: "box watch on alerted stocks, any box, pressure recorded, paper only, no bridge"). RECORD ONLY: no order, no phone alert, no bridge.
+# VERSION: box_watch v3 (14 Dec 2026) = v2 + MEMORY FIX: v2 kept in memory every 5-minute download that early_follow.py makes for ALL stocks and never let go, so the scanner passed the 512 MB limit at 11:05 on 14 Dec and Render restarted it. v3 keeps only the stocks on the watch list, drops entries older than 15 minutes and never holds more than 250 downloads. Nothing else changed.
+# (older) VERSION: box_watch v2 (13 Dec 2026) = v1 without importing spurt10_live at start (that early import made the old Alert register page win on /alerts). v1 = NEW FILE (named by Khagen 13 Dec 2026: "box watch on alerted stocks, any box, pressure recorded, paper only, no bridge"). RECORD ONLY: no order, no phone alert, no bridge.
 """
 box_watch.py - BOX WATCH (5-minute), record only, paper only
 
@@ -70,6 +71,9 @@ _cache = {}                       # security id -> (time, candles): downloads ma
 _done = {}                        # symbol -> slot string already judged
 _sidmap = {"t": 0, "m": {}}
 _wlc = {}                         # watch list of the current slot
+_want = set()                     # v3: security ids of the watch list - only these downloads are kept in _cache
+CACHE_MAX = 250                   # v3: never hold more than this many downloads
+CACHE_KEEP_SEC = 900              # v3: a download older than 15 minutes is dropped
 
 
 def _now():
@@ -319,7 +323,7 @@ def _patch():
         def w1(sid):
             d = o1(sid)
             try:
-                if d is not None:
+                if d is not None and str(sid) in _want:                    # v3: not every stock early_follow looks at - only the watch list
                     _cache[str(sid)] = (time.time(), d)
             except Exception:
                 pass
@@ -339,6 +343,23 @@ def _fetch(sid):
     if d is not None:
         _cache[str(sid)] = (time.time(), d)
     return d, True
+
+
+def _prune(wl):
+    """v3: keeps the download memory small: only watch-list stocks, nothing older than 15 minutes, at most CACHE_MAX."""
+    try:
+        _want.clear()
+        _want.update(str(v) for v in wl.values())
+        now = time.time()
+        for k in list(_cache.keys()):
+            hit = _cache.get(k)
+            if k not in _want or not hit or now - hit[0] > CACHE_KEEP_SEC:
+                _cache.pop(k, None)
+        if len(_cache) > CACHE_MAX:
+            for k in sorted(_cache, key=lambda x: _cache[x][0])[:len(_cache) - CACHE_MAX]:
+                _cache.pop(k, None)
+    except Exception:
+        pass
 
 
 # ------------------------------------------------------------------ the look
@@ -366,6 +387,7 @@ def look(now=None, watch=None, fetch=None):
                 _wlc.update(slot=slot, wl=watch_symbols(day))
             wl = _wlc["wl"]
         _st["watch"] = len(wl)
+        _prune(wl)
         todo = [(s, sid) for s, sid in wl.items() if _done.get(s) != slot]
         todo.sort(key=lambda x: (x[1] not in _cache, _done.get(x[0], "")))       # downloads already in hand first, then the ones judged longest ago
         fetch = fetch or _fetch

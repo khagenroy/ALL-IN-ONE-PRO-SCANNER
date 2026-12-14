@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: auth_gate v+csv17 (13 Dec 2026) = v+csv16 + starts box_watch.py (BOX WATCH, record only, page /box_watch) and weekly_csv.py (one weekly ZIP of every CSV page, page /weekly_csv) and lists both in the Combo / First volume tile. Nothing else changed.
+# VERSION: auth_gate v+csv18 (14 Dec 2026) = v+csv17 + the dark Alerts page always wins on /alerts: after a restart (14 Dec 11:06 memory restart) the old Alert register page of spurt10_live could register the same address first and show instead. Nothing else changed.
+# (older) VERSION: auth_gate v+csv17 (13 Dec 2026) = v+csv16 + starts box_watch.py (BOX WATCH, record only, page /box_watch) and weekly_csv.py (one weekly ZIP of every CSV page, page /weekly_csv) and lists both in the Combo / First volume tile. Nothing else changed.
 # (older) VERSION: auth_gate v+csv16 (9 Dec 2026) = v+csv15 + no more dead-end pages in the app: (1) a page that breaks now shows a friendly 'Something went wrong' page with Home and Back buttons plus the page address and the error line (instead of the bare 'Internal Server Error'); (2) a CSV/download link that has no data yet ('No closed paper trade yet.') now opens as a normal page with the top bar (Home) and a Back button. No scan, alert, signal or CSV content changed.
 # (older) VERSION: auth_gate v+csv15 (8 Dec 2026) = v+csv14 + starts order_wins.py (new NSE orders with amount, client and fundamentals, page /order_wins) and lists it in the Swing tile. Nothing else changed.
 # (older) VERSION: auth_gate v+csv14 (8 Dec 2026) = v+csv13 + lists /fundamentals in the Swing tile. Nothing else changed.
@@ -902,6 +903,11 @@ def add_alerts_page(app):
                 w.writerow([d_, hm, "", ty, " | ".join(lines)])
         fn = "alerts_%s_%s.csv" % (sel_t, time.strftime("%d-%m-%Y", time.gmtime(time.time() + 19800)) if not day else day[8:10] + "-" + day[5:7] + "-" + day[0:4])
         return Response("\ufeff" + buf.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=" + fn})
+
+    @app.before_request
+    def _alerts_win():      # v+csv18: runs after the login check; if the old register page got the address first, still show this page
+        if request.path == "/alerts" and request.endpoint and request.endpoint != "_alerts" and "_alerts" in app.view_functions:
+            return app.view_functions["_alerts"]()
 
     @app.route("/alerts")
     def _alerts():
