@@ -392,7 +392,7 @@ def _confluence_loop():
 
 SPURT10_AUTORUN = os.environ.get("SPURT10_AUTORUN", "true").strip().lower() == "true"
 
-SPURT_DAILY_AUTORUN = os.environ.get("SPURT_DAILY_AUTORUN", "false").strip().lower() == "true"
+SPURT_DAILY_AUTORUN = os.environ.get("SPURT_DAILY_AUTORUN", "true").strip().lower() == "true"
 
 
 def _spurt_daily_loop():
