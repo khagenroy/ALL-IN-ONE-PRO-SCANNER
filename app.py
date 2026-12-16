@@ -1,3 +1,4 @@
+# VERSION: 16 Dec 2026 (v4) = v3 + new download /spurt10_daily.csv (one Spurt10 csv per day, see spurt10_live.py v2.7). Nothing else changed.
 # VERSION: 16 Dec 2026 (v3) = v2 + the 11 loops that were switched OFF on 2 Dec to save memory are ON again by default (Render now has 1 CPU / 2 GB): gainers, volspurt, spurtpb, sma200, confluence studies, spurt_daily (with its same-day touch watch), oizones, orb, invest, spz, gap_open. MCX and CRYPTO stay off (they moved to the F&O scanner on 14 Nov, not for memory). A Render setting NAME=false still switches any one of them off again. Their PHONE ALERTS stay off (see spurt_daily.py, invest_live.py, spz_live.py, gap_open.py): the pages and CSVs fill as usual. Nothing else changed.
 # VERSION: 12 Dec 2026 (v2) - scanner token renewal started from here (dhan_token_renew.py) + admin page /admin/token_renew, nothing else changed.
 # CHANGED 2 Dec 2026 (memory): these loops now start OFF by default - gainers, volspurt, spurtpb, sma200, confluence studies, spurt_daily, oizones, orb, invest, spz, gap_open (not used). Switch one back on with its env var = true.
@@ -1342,6 +1343,13 @@ def spurt_watchlist_page():
             f"<p><a href=\"/spurt_watchlist.txt?min={mn:g}\" target=\"_blank\" rel=\"noopener\">Download the watchlist file (.txt)</a> &middot; <a href=\"/spurt10\" target=\"_blank\" rel=\"noopener\">live /spurt10</a></p>"
             f"<textarea readonly onclick=\"this.select()\">{_h.escape(txt)}</textarea>"
             "<table><tr><th>Symbol</th><th>Peak spurt</th><th>First seen (candle)</th></tr>" + body + "</table></body></html>")
+
+
+@app.route("/spurt10_daily.csv", methods=["GET"])
+def spurt10_daily_csv():
+    # ADDED 16 Dec 2026 (v4): one csv per day, kept adding every cycle; ?date=YYYY-MM-DD for another day (default: the latest day)
+    import spurt10_live as _s10
+    return _s10.daily_csv_response((request.args.get("date") or "").strip() or None)
 
 
 @app.route("/spurt10_history.csv", methods=["GET"])

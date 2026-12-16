@@ -1,3 +1,5 @@
+# VERSION: spurt10_live v2.7 (16 Dec 2026) = v2.6 + ONE CSV PER DAY: every cycle's top-30 rows that go into spurt10_history.csv are also appended to results/spurt10_daily/spurt10_YYYY-MM-DD.csv (this day only, same columns, keeps adding every cycle). Download: /spurt10_daily.csv (today / latest day) or /spurt10_daily.csv?date=YYYY-MM-DD. If the day's file is missing (e.g. after this upload) it is first rebuilt from that day's rows already in spurt10_history.csv. Nothing else changed; spurt10_history.csv is written exactly as before.
+# VERSION: spurt10_live v2.6 (16 Dec 2026) = v2.5 + a stock list of fewer than 500 stocks is never kept: the cycle stops with a clear error and the list is read again on the next cycle (before, an empty list was kept for the rest of the day and every Spurt10 / swing run failed with 'no usable rows'). Nothing else changed.
 # VERSION: spurt10_live v2.5 (5 Dec 2026) = v2.4 + the phone alert "RED spurt candle" is now allowed through the ONLY-3 filter (it was blocked) and has its own type in the alert register. v2.4 = v2.3 + starts the fast red-spurt check thread (spurt_red.start_fast). v2.3 = v2.2 + the missing call to spurt_red.update (red spurt candles list /spurt_red and its CSV had stopped after 23 Nov). Nothing else changed.
 # VERSION: spurt10_live v2.2 (1 Dec 2026) = v2.1 + the ONLY-3 phone-alert filter no longer blocks the FIRST VOLUME CANDLE BUY and EARLY COMBO BUY alerts of early_follow.py (their titles were not on the allowed list, so the filter returned a fake 'alert switched off' answer and the phone alert was never sent). Nothing else changed. v2.1 (28 Nov 2026) = previous file + ALERT REGISTER (every phone alert logged to results/alert_register.csv, page /alerts, download /alert_register.csv). Nothing else changed.
 """
@@ -283,6 +285,9 @@ def _load_universe():
                     out.append((sym, str(sid)))
             except Exception:
                 continue
+        if len(out) < 500:
+            log.error(f"SCRIP_MASTER_BAD: Spurt10 stock list has only {len(out)} stocks (needs 500+) - not kept, it is read again next cycle")
+            raise RuntimeError(f"Spurt10 stock list has only {len(out)} stocks - the Dhan instrument list did not load properly")
         _universe = out
         log.info(f"Spurt10 universe: {len(out)} NSE stocks; {len(_excluded)} ETFs/funds left out, e.g. {_excluded[:15]}")
     return _universe
@@ -2643,6 +2648,51 @@ HIST_COLS = ["date", "run", "candle", "symbol", "price", "day_chg_pct", "candle_
              "conf_support", "conf_resistance", "spread_pct", "liq"]      # spread_pct / liq = best bid-ask spread % and LIQUID / OK / THIN;  conf_* = the 30-min zone that coincides with the nearest 15-min zone ("" = none)
 
 
+DAILY_DIR = os.path.join(RESULTS_DIR, "spurt10_daily")
+
+
+def _daily_path(day):
+    return os.path.join(DAILY_DIR, f"spurt10_{day}.csv")
+
+
+def _append_daily(out_df, today):
+    """ADDED v2.7: append this cycle's new rows to results/spurt10_daily/spurt10_<today>.csv. A missing file is first rebuilt from today's rows
+    of spurt10_history.csv (written just before this call, so out_df is already inside it and is NOT appended again in that case). Never raises."""
+    try:
+        os.makedirs(DAILY_DIR, exist_ok=True)
+        p = _daily_path(today)
+        if not os.path.exists(p):
+            h = pd.read_csv(HIST_PATH, dtype=str)
+            h = h[h["date"] == today].reindex(columns=HIST_COLS)
+            h.to_csv(p + ".tmp", index=False)
+            os.replace(p + ".tmp", p)
+            return
+        out_df.to_csv(p, mode="a", header=False, index=False)
+    except Exception as e:
+        log.warning(f"Spurt10 daily csv write failed: {e}")
+
+
+def daily_csv_response(day=None):
+    """ADDED v2.7: Flask response for /spurt10_daily.csv  (day = 'YYYY-MM-DD', default = the latest day that has a file)."""
+    import re as _re
+    from flask import send_file
+    try:
+        if day:
+            if not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                return "Bad date: use YYYY-MM-DD.", 400
+        else:
+            files = sorted(f for f in os.listdir(DAILY_DIR) if _re.fullmatch(r"spurt10_\d{4}-\d{2}-\d{2}\.csv", f)) if os.path.isdir(DAILY_DIR) else []
+            if not files:
+                return "No daily file yet. It is created with the first Spurt10 cycle after the upload.", 404
+            day = files[-1][8:18]
+        p = _daily_path(day)
+        if not os.path.exists(p):
+            return f"No file for {day}.", 404
+        return send_file(p, mimetype="text/csv", as_attachment=True, download_name=f"spurt10_{day}.csv")
+    except Exception as e:
+        return f"Daily csv error: {e}", 500
+
+
 def _append_history(rows, now_ist):
     """ADDED: append the top-30 stocks of this cycle to results/spurt10_history.csv, one row per
     (date, 10-min candle, symbol). Read-only logging: never raises, never touches the scan itself."""
@@ -2674,8 +2724,9 @@ def _append_history(rows, now_ist):
             if first != HIST_COLS:
                 pd.read_csv(HIST_PATH).reindex(columns=HIST_COLS).to_csv(HIST_PATH + ".tmp", index=False)
                 os.replace(HIST_PATH + ".tmp", HIST_PATH)
-        pd.DataFrame(out, columns=HIST_COLS).sort_values(["candle", "multiple"], ascending=[True, False]).to_csv(
-            HIST_PATH, mode="a", header=new_file, index=False)
+        _out_df = pd.DataFrame(out, columns=HIST_COLS).sort_values(["candle", "multiple"], ascending=[True, False])
+        _out_df.to_csv(HIST_PATH, mode="a", header=new_file, index=False)
+        _append_daily(_out_df, today)
     except Exception as e:
         log.warning(f"Spurt10 history write failed: {e}")
 
@@ -3013,7 +3064,7 @@ th,td{{border:1px solid #ddd;padding:6px 8px;text-align:right;font-size:14px}}th
 <h2>Volume Spurt &mdash; latest 10-min candle vs {meta['sma_len']}-candle volume average (top {len(top)})</h2>
 <div class="m">Run: {meta['run']} (took {meta['took_s']}s) &middot; {meta['universe']} NSE stocks (ETFs left out: {meta.get('etf_excluded', 0)}; thin stocks left out: {meta.get('thin_removed', 0)}), {meta['price_ok']} priced &ge; {meta['min_price']:.0f},
 {meta['shortlisted']} shortlisted, {meta['scored']} scored, {meta['failed']} errors &middot; refreshes every 10 min &middot; {LEGEND} &middot; phone alert at {meta.get('alert_mult', 3.0):g}x or more &middot; zones = ALL IN ONE PRO order-block zones on the {ZONE_TF}-min chart (same as the indicator on a {ZONE_TF}-min chart); purple "{ZONE_TF}m+{CONF_TF}m zone" = the same zone also exists on the {CONF_TF}-min chart (stronger); volume spurt = 10-min candles &middot;
-<a href="/spurt10.csv">CSV</a> (this cycle) &middot; <a href="/spurt10_history">full-day history page</a> &middot; <a href="/spurt10_history.csv">history CSV</a> &middot; <a href="/spurt_sell">Spurt SELL signals</a> &middot; <a href="/spurt_daily">Daily volume spurt</a> &middot; <a href="/scanner">Scanner</a></div>
+<a href="/spurt10.csv">CSV</a> (this cycle) &middot; <a href="/spurt10_history">full-day history page</a> &middot; <a href="/spurt10_history.csv">history CSV</a> &middot; <a href="/spurt10_daily.csv">today's CSV</a> &middot; <a href="/spurt_sell">Spurt SELL signals</a> &middot; <a href="/spurt_daily">Daily volume spurt</a> &middot; <a href="/scanner">Scanner</a></div>
 <div class="w"><table class="sp"><tr><th>#</th><th>Symbol</th><th>Price</th><th>Day %</th><th>Candle</th><th>Candle %</th><th>Candle type</th>
 <th>Candle volume</th><th>{meta['sma_len']}-candle avg vol</th><th>Multiple</th><th><a href="/depth" target="_blank" rel="noopener" title="open the Bids / Offers page" style="color:#fff;text-decoration:underline">Bids %</a></th><th><a href="/depth" target="_blank" rel="noopener" title="open the Bids / Offers page" style="color:#fff;text-decoration:underline">Offers %</a></th><th>Day volume</th><th>Support zone ({ZONE_TF}m)</th><th>Resistance zone ({ZONE_TF}m)</th><th>Zone view</th></tr>{body}</table></div>
 {_link_html()}
