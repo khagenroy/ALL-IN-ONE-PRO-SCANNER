@@ -253,6 +253,7 @@ def run_once():
             "universe": len(uni), "liquid": (len(names) if mode == "quote" else scanned - nodata - illiq), "scored": scanned, "failed": failed, "listed": len(rows),
             "min_mult": MIN_MULT, "alert_mult": ALERT_MULT, "avg_len": AVG_LEN}
     _write(rows, meta)
+    _fund_start(rows)                                         # ADDED 17 Dec: fundamental grade of each stock, read in the background
     try:
         _append_history(rows, meta)
     except Exception as e:
@@ -886,20 +887,135 @@ def page_html():
             f"<td>{r['day_vol']:,}</td><td>{r['avg_vol']:,}</td>"
             f"<td{mstyle(r)}><b>{r['multiple']:.2f}x</b></td>"
             f"<td{sp._zbg(r.get('at_zone'), 'SUPPORT')}>{sp._zc(r, 'support')}</td><td{sp._zbg(r.get('at_zone'), 'RESISTANCE')}>{sp._zc(r, 'resistance')}</td>"
-            f"<td>{sp._zv(r.get('zone_view'), r.get('zone_src'))}</td></tr>"
-            for i, r in enumerate(shown, 1)) or '<tr><td colspan="11">No stock reached the daily spurt today.</td></tr>'
+            f"<td>{sp._zv(r.get('zone_view'), r.get('zone_src'))}</td>{_fund_cell(r['symbol'])}</tr>"
+            for i, r in enumerate(shown, 1)) or '<tr><td colspan="12">No stock reached the daily spurt today.</td></tr>'
         return (head + _touch_html() + f'<h2>Daily Volume Spurt &mdash; today\'s volume vs the {meta["avg_len"]}-day average volume</h2>'
                 f'<div class="m">Scan of {meta["date"]}: {meta["run"]} (took {meta["took_s"]}s) &middot; {meta["liquid"]} liquid NSE stocks scanned '
                 f'(price &ge; {sp.MIN_PRICE:.0f}, traded &ge; Rs {MIN_TURNOVER / 1e7:g} crore, thin spreads left out), {meta["listed"]} at {meta["min_mult"]:g}x or more '
                 f'&middot; runs once a day after 16:45 IST &middot; phone alert at {meta["alert_mult"]:g}x or more when the price is AT a daily zone &middot; {_LEGEND} &middot; '
                 f'zones = ALL IN ONE PRO order-block zones on the DAILY chart &middot; <a href="/spurt_daily.csv">CSV</a> &middot; <a href="/spurt_daily_history.csv">history CSV</a> &middot; <a href="/spurt_daily_touch.csv">resistance-touch CSV</a> &middot; '
                 f'<a href="/spurt10">10-min volume spurt</a> &middot; <a href="/scanner">Scanner</a></div>'
+                '<div class="m">Fundamentals = the six checks of the <a href="/fundamentals">/fundamentals</a> page (EPS, debt, reserve, net profit, promoter holding, operating cash flow), read in the background after the scan and kept 7 days; "reading..." or "-" = not read yet. Click a grade for the details.</div>'
                 '<div class="w"><table class="sp"><tr><th>#</th><th>Symbol</th><th>Price</th><th>Day %</th><th>Day candle</th><th>Day volume</th>'
-                f'<th>{meta["avg_len"]}-day avg vol</th><th>Multiple</th><th>Support zone (daily)</th><th>Resistance zone (daily)</th><th>Zone view</th></tr>{body}</table></div>'
+                f'<th>{meta["avg_len"]}-day avg vol</th><th>Multiple</th><th>Support zone (daily)</th><th>Resistance zone (daily)</th><th>Zone view</th><th>Fundamentals</th></tr>{body}</table></div>'
                 + sp._SORT_JS + "</body></html>")
     except Exception as e:
         log.warning(f"Spurt daily page failed: {e}")
         return head + "<p>The daily spurt page could not be built. Please refresh later.</p></body></html>"
+
+
+# ---------------------------------------------------------------- fundamentals of the spurt stocks (17 Dec 2026)
+# Every stock of the table gets its FUNDAMENTAL GRADE (the six checks of fundamentals.py: EPS, debt, reserve, net profit, promoter holding, operating
+# cash flow; VERY STRONG ... VERY WEAK) in a column of /spurt_daily and in spurt_daily.csv. Read in the BACKGROUND after the scan, one stock every
+# FUND_GAP seconds (Yahoo / NSE are free and slow), highest multiple first; a stock read in the last 7 days is not read again. The page only shows what is
+# saved (it never waits for Yahoo). Display only: no alert, no filter, no order.
+import threading as _th
+FUND_ON = os.environ.get("SPURT_DAILY_FUND", "true").strip().lower() == "true"
+FUND_GAP = float(os.environ.get("SPURT_DAILY_FUND_GAP", "6") or "6")
+FUND_MAX = int(os.environ.get("SPURT_DAILY_FUND_MAX", "250") or "250")
+_fund = {"running": False, "done": 0, "total": 0}
+_FUND_LOCK = _th.Lock()
+_FUND_COL = {"VERY STRONG": "#0a7d33", "STRONG": "#2e9e4f", "GOOD": "#8a8a00", "WEAK": "#c77700", "VERY WEAK": "#c62828"}
+
+
+def _fund_fresh(sym):
+    try:
+        import fundamentals
+        r = fundamentals.cached(sym)
+        return bool(r and time.time() - r.get("t", 0) < fundamentals.TTL_DAYS * 86400 and r.get("known", 0) >= 1 and r.get("basis"))
+    except Exception:
+        return False
+
+
+def _fund_to_csv():
+    """Adds the fundamental columns to results/spurt_daily.csv (for the stocks that are read)."""
+    try:
+        import fundamentals
+        if not os.path.exists(CSV_PATH):
+            return
+        df = pd.read_csv(CSV_PATH)
+        if "symbol" not in df.columns or df.empty:
+            return
+        recs = {s_: fundamentals.cached(s_) for s_ in df["symbol"].astype(str)}
+
+        def pick(s_, k):
+            r = recs.get(s_)
+            return r.get(k) if r and r.get("known", 0) >= 1 else None
+        df["fund_grade"] = [pick(s_, "grade") for s_ in df["symbol"].astype(str)]
+        df["fund_points"] = [("%d/%d" % (recs[s_]["points"], recs[s_]["known"])) if pick(s_, "grade") else None for s_ in df["symbol"].astype(str)]
+        df["mcap_cr"] = [pick(s_, "mcap") for s_ in df["symbol"].astype(str)]
+        df["pe"] = [pick(s_, "pe") for s_ in df["symbol"].astype(str)]
+        df["promoter_pct"] = [pick(s_, "prom") for s_ in df["symbol"].astype(str)]
+        df["reserve_to_debt"] = [pick(s_, "r2d") for s_ in df["symbol"].astype(str)]
+        df.to_csv(CSV_PATH + ".tmp", index=False)
+        os.replace(CSV_PATH + ".tmp", CSV_PATH)
+    except Exception as e:
+        log.warning(f"Spurt daily: fundamental columns not written to the csv: {e}")
+
+
+def _fund_fill(syms):
+    if not FUND_ON or not _FUND_LOCK.acquire(blocking=False):
+        return
+    try:
+        import fundamentals
+        todo = [s_ for s_ in syms if not _fund_fresh(s_)]
+        _fund.update(running=True, done=0, total=len(todo))
+        bad = 0
+        for s_ in todo:
+            try:
+                r = fundamentals.get(s_)
+            except Exception:
+                r = None
+            if r and r.get("known", 0) >= 1:
+                bad = 0
+            else:
+                bad += 1
+                if bad >= 6:                                  # the sources refuse (rate limit?): stop, the next scan or restart continues
+                    log.warning("Spurt daily fundamentals: 6 stocks in a row could not be read - stopping for now")
+                    break
+            _fund["done"] += 1
+            time.sleep(FUND_GAP)
+        _fund_to_csv()
+        log.info(f"Spurt daily fundamentals: {_fund['done']} of {len(todo)} stocks read")
+    except Exception as e:
+        log.warning(f"Spurt daily fundamentals failed: {e}")
+    finally:
+        _fund["running"] = False
+        _FUND_LOCK.release()
+
+
+def _fund_start(rows):
+    if FUND_ON and rows:
+        syms = [r["symbol"] for r in sorted(rows, key=lambda r: -r["multiple"])][:FUND_MAX]
+        _th.Thread(target=_fund_fill, args=(syms,), daemon=True, name="spurt-daily-fund").start()
+
+
+def _fund_start_saved():
+    """After a restart: read the missing fundamentals of the stocks in the last saved scan."""
+    try:
+        time.sleep(120)
+        with open(JSON_PATH) as f:
+            rows = json.load(f)["rows"]
+        _fund_fill([r["symbol"] for r in sorted(rows, key=lambda r: -r["multiple"])][:FUND_MAX])
+    except Exception:
+        pass
+
+
+def _fund_cell(sym):
+    try:
+        import fundamentals
+        from html import escape as _e
+        r = fundamentals.cached(sym)
+        if not r or r.get("known", 0) < 1:
+            return '<td style="color:#888;text-align:left">%s</td>' % ("reading..." if _fund["running"] else "-")
+        g = r.get("grade", "-")
+        f_ = lambda v: "-" if v is None else ("%.2f" % v)
+        tip = "market cap %s Cr, PE %s, promoter %s%%, reserve/debt %s" % ("-" if r.get("mcap") is None else "%.0f" % r["mcap"], f_(r.get("pe")), f_(r.get("prom")), f_(r.get("r2d")))
+        lab = "unknown" if g == "UNKNOWN" else g
+        return ('<td style="text-align:left;white-space:nowrap" title="%s"><a href="/fundamentals?sym=%s" style="color:%s;text-decoration:none"><b>%s</b> %d/%d</a></td>'
+                % (_e(tip), _e(sym), _FUND_COL.get(g, "#666"), _e(lab), r.get("points", 0), r.get("known", 0)))
+    except Exception:
+        return '<td>-</td>'
 
 
 # ---------------------------------------------------------------- loop
@@ -914,7 +1030,8 @@ def _have_today(today_s):
 def loop():
     log.info("Spurt daily autorun started - once a day after 16:45 IST (Mon-Fri); catch-up 15 min after a restart if today's scan is missing.")
     import threading
-    threading.Thread(target=touch_loop, daemon=True, name="spurt-daily-touch").start()      # ADDED: live resistance-touch watch
+    threading.Thread(target=touch_loop, daemon=True, name="spurt-daily-touch").start()
+    threading.Thread(target=_fund_start_saved, daemon=True, name="spurt-daily-fund-saved").start()      # ADDED 17 Dec: fill the missing fundamentals of the last saved scan      # ADDED: live resistance-touch watch
     time.sleep(900)                                       # stay out of the way of the start-up scans
     fails = 0
     while True:

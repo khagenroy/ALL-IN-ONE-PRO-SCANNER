@@ -707,7 +707,7 @@ def add_menu(app):
         ("Daily scan / Swing / Plan", ["/swing_combo", "/fundamentals", "/order_wins", "/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
         ("Combo / First volume / Carry-over", ["/sma3_cross", "/box_watch", "/weekly_csv", "/combo_early", "/combo_carry", "/combo_carry_run", "/combo_plan", "/combo_missed", "/early_follow"]),          # 4 Dec: its own tile (before these were lost in "Other")
         ("Practice trading", ["/scanner_paper", "/paper", "/paper/history", "/paper/leaderboard", "/paper/help"]),
-        ("OI zones / ORB", ["/oizones", "/oizones_signals", "/orb"]),
+        ("OI zones / ORB", ["/oizones", "/oizones_signals", "/orb", "/orb_watch"]),
         ("Best setups", ["/best", "/bestnow"]),
         ("Scanner / Swing / Gainers", ["/scanner", "/swing", "/gainers"]),
         ("Bot / Deals", ["/botlog", "/botpnl", "/deals"]),          # 14 Nov: moved down to the empty place at the bottom right

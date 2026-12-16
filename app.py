@@ -1,3 +1,4 @@
+# VERSION: 17 Dec 2026 (v5) = v4.1 + ORB WATCH page /orb_watch (and orb_watch.csv, a tile on the home page) + every stock that comes to the Alerts page (Scanner tab) is watched for its 15-minute opening-range break (a 5-minute candle CLOSING above the range high or below the range low); the alert 'ORB 15-min BREAK UP/DOWN - SYMBOL' is written to the same Alerts page (see orb_watch.py). Nothing else changed.
 # VERSION: 16 Dec 2026 (v4.1) = v3 + new download /spurt10_daily.csv (and its link is added to the saved /spurt10 page at once) (one Spurt10 csv per day, see spurt10_live.py v2.7). Nothing else changed.
 # VERSION: 16 Dec 2026 (v3) = v2 + the 11 loops that were switched OFF on 2 Dec to save memory are ON again by default (Render now has 1 CPU / 2 GB): gainers, volspurt, spurtpb, sma200, confluence studies, spurt_daily (with its same-day touch watch), oizones, orb, invest, spz, gap_open. MCX and CRYPTO stay off (they moved to the F&O scanner on 14 Nov, not for memory). A Render setting NAME=false still switches any one of them off again. Their PHONE ALERTS stay off (see spurt_daily.py, invest_live.py, spz_live.py, gap_open.py): the pages and CSVs fill as usual. Nothing else changed.
 # VERSION: 12 Dec 2026 (v2) - scanner token renewal started from here (dhan_token_renew.py) + admin page /admin/token_renew, nothing else changed.
@@ -471,6 +472,20 @@ def _orb_loop():
 
 if ORB_AUTORUN:
     threading.Thread(target=_orb_loop, daemon=True, name="orb-autorun").start()
+
+ORB_WATCH_AUTORUN = os.environ.get("ORB_WATCH_AUTORUN", "true").strip().lower() == "true"
+
+
+def _orb_watch_loop():
+    try:
+        import orb_watch
+        orb_watch.loop()
+    except Exception as e:
+        log.error(f"ORB watch loop could not start: {e}")
+
+
+if ORB_WATCH_AUTORUN:       # v5 (17 Dec 2026): every stock on the Alerts page is watched for its 15-min ORB break; the alert goes to the same page
+    threading.Thread(target=_orb_watch_loop, daemon=True, name="orb-watch").start()
 
 if SPURT10_AUTORUN:
     threading.Thread(target=_spurt10_loop, daemon=True, name="spurt10-autorun").start()
@@ -1507,6 +1522,11 @@ def orb_csv():
     return _serve_csv("orb.csv", "signals_vs_opening_range.csv")
 
 
+@app.route("/orb_watch.csv", methods=["GET"])
+def orb_watch_csv():
+    return _serve_csv("orb_watch.csv", "orb_watch_today.csv")
+
+
 @app.route("/swing", methods=["GET"])
 def swing_results():
     return _serve_html("latest_swing.html")
@@ -1713,6 +1733,7 @@ for _k, _l, _n in _S10_PARTS:
 _TABLE_PAGES = [
     ("/zone_touch", "zone_touch_followup.csv", "Zone touch follow-up (what happened after support / resistance)"),
     ("/orb", "orb.csv", "Signals vs opening range"),
+    ("/orb_watch", "orb_watch.csv", "ORB watch: stocks from the Alerts page vs their 15-min opening range (break alerts go to the Alerts page, phone and Telegram)"),
     ("/oizones", "oizones.csv", "OI zones near price"),
     ("/oizones_signals", "oizones_signals.csv", "Signals vs OI zones"),
     ("/mcx_oizones", "mcx_oizones.csv", "Commodity OI zones"),
