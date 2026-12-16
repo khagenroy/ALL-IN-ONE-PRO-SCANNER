@@ -1,4 +1,4 @@
-# VERSION: 16 Dec 2026 (v4) = v3 + new download /spurt10_daily.csv (one Spurt10 csv per day, see spurt10_live.py v2.7). Nothing else changed.
+# VERSION: 16 Dec 2026 (v4.1) = v3 + new download /spurt10_daily.csv (and its link is added to the saved /spurt10 page at once) (one Spurt10 csv per day, see spurt10_live.py v2.7). Nothing else changed.
 # VERSION: 16 Dec 2026 (v3) = v2 + the 11 loops that were switched OFF on 2 Dec to save memory are ON again by default (Render now has 1 CPU / 2 GB): gainers, volspurt, spurtpb, sma200, confluence studies, spurt_daily (with its same-day touch watch), oizones, orb, invest, spz, gap_open. MCX and CRYPTO stay off (they moved to the F&O scanner on 14 Nov, not for memory). A Render setting NAME=false still switches any one of them off again. Their PHONE ALERTS stay off (see spurt_daily.py, invest_live.py, spz_live.py, gap_open.py): the pages and CSVs fill as usual. Nothing else changed.
 # VERSION: 12 Dec 2026 (v2) - scanner token renewal started from here (dhan_token_renew.py) + admin page /admin/token_renew, nothing else changed.
 # CHANGED 2 Dec 2026 (memory): these loops now start OFF by default - gainers, volspurt, spurtpb, sma200, confluence studies, spurt_daily, oizones, orb, invest, spz, gap_open (not used). Switch one back on with its env var = true.
@@ -660,7 +660,16 @@ def scanner_rsi_flush_csv():
 
 @app.route("/spurt10", methods=["GET"])
 def spurt10_page():
-    return _serve_html("spurt10.html")
+    # v4.1: /spurt10 is a saved page (written by the last scan), so the "today's CSV" link is added here when the saved page does not have it yet
+    r = _serve_html("spurt10.html")
+    try:
+        if isinstance(r, str) and "/spurt10_daily.csv" not in r:
+            a = '<a href="/spurt10_history.csv">history CSV</a>'
+            if a in r:
+                r = r.replace(a, a + ' &middot; <a href="/spurt10_daily.csv">today\'s CSV</a>', 1)
+    except Exception:
+        pass
+    return r
 
 
 @app.route("/spurt_daily_follow", methods=["GET"])
