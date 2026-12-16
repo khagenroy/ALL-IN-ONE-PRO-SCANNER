@@ -37,6 +37,8 @@ IST = ZoneInfo("Asia/Kolkata")
 AUTORUN = os.environ.get("ORB_WATCH_AUTORUN", "true").strip().lower() == "true"
 ORB_MINUTES = int(os.environ.get("ORB_MINUTES", "15") or "15")
 MAX_WATCH = int(os.environ.get("ORB_WATCH_MAX", "400") or "400")
+SPURT10_SRC = os.environ.get("ORB_WATCH_SPURT10", "true").strip().lower() == "true"      # ADDED: also watch every stock listed on the Spurt10 page today
+SPURT10_MIN_MULT = float(os.environ.get("ORB_WATCH_SPURT10_MIN_MULT", "0") or "0")        # 0 = every listed stock; e.g. 5 = only stocks at 5x or more
 PHONE = os.environ.get("ORB_WATCH_PHONE", "true").strip().lower() == "true"
 CALL_GAP = 0.25                      # seconds between two candle downloads
 FIRST_CHECK = (9, 30)                # the range is complete when the 09:15 + ORB_MINUTES candle has closed
@@ -135,6 +137,43 @@ def watched_stocks(today_day, rows=None):
             continue
         if len(out) >= MAX_WATCH:
             break
+    return out
+
+
+def spurt10_stocks(today_day, hist_path=None):
+    """{symbol: (first_seen_epoch, 'Spurt10 12.3x 10:25')} for every stock listed on the Spurt10 page today (its history csv holds the top 30 of each cycle).
+    first seen = the time of the first cycle that listed it, so a break needs a candle that closes AFTER that."""
+    out = {}
+    if not SPURT10_SRC:
+        return out
+    try:
+        import pandas as pd
+        p = hist_path or os.path.join(RESULTS_DIR, "spurt10_history.csv")
+        if not os.path.exists(p):
+            return out
+        h = pd.read_csv(p, dtype=str, usecols=["date", "run", "symbol", "multiple"])
+        h = h[h["date"] == today_day]
+        valid = _equity_symbols()
+        for _, r in h.iterrows():                       # the file is written oldest cycle first
+            sym = str(r["symbol"]).strip().upper()
+            if sym in out or (valid and sym not in valid):
+                continue
+            try:
+                mult = float(r["multiple"])
+            except Exception:
+                mult = 0.0
+            if mult < SPURT10_MIN_MULT:
+                continue
+            run = str(r["run"])                         # 'YYYY-MM-DD HH:MM:SS IST' or 'HH:MM'
+            hhmm = run.split(" ")[1][:5] if " " in run else run[:5]
+            try:
+                import calendar
+                ep = calendar.timegm(time.strptime(today_day + " " + hhmm, "%Y-%m-%d %H:%M")) - 19800      # IST wall clock -> epoch
+            except Exception:
+                continue
+            out[sym] = (ep, "Spurt10 %.1fx at %s" % (mult, hhmm))
+    except Exception as e:
+        log.warning("ORB watch: Spurt10 list not read: %s", e)
     return out
 
 
@@ -281,7 +320,77 @@ def _fetch(sym):
         if not sid or seg != "NSE_EQ":
             return None
         _ids[sym] = sid
+    d = _from_other_scans(str(sid))
+    if d is not None:
+        _stat["reused"] += 1
+        return d
+    _stat["own"] += 1
     return ls.fetch_intraday_history(str(sid), "NSE_EQ", 5, 3)
+
+
+# ------------------------------------------------------------------ ADDED: reuse the 5-minute candles the other scans have just downloaded
+# Spurt10, Early spurt / Combo and the other scans already download 5-minute candles from Dhan (no shared store existed). This module
+# remembers a small copy (high / low / close of the last 200 candles) of every 5-minute download any scan makes, and uses it when it is
+# provably fresh: it must hold the candle that just closed AND must have been downloaded after that candle closed (so it is a complete candle).
+# Otherwise this module downloads the stock itself, as before. Set ORB_WATCH_REUSE=false to switch the reuse off.
+REUSE = os.environ.get("ORB_WATCH_REUSE", "true").strip().lower() == "true"
+_recent = {}                                  # security id -> (download time epoch, DataFrame high/low/close)
+_stat = {"reused": 0, "own": 0}
+_ctx = {"now": None}
+_wrapped = {"done": False}
+
+
+def _install_recorder():
+    if _wrapped["done"] or not REUSE:
+        return
+    try:
+        import live_scanner as ls
+        orig = ls.fetch_intraday_history
+
+        def wrapper(security_id, exchange_segment, interval, history_days, *a, **k):
+            df = orig(security_id, exchange_segment, interval, history_days, *a, **k)
+            try:
+                if interval == 5 and exchange_segment == "NSE_EQ" and df is not None and len(df):
+                    _recent[str(security_id)] = (time.time(), df[["high", "low", "close"]].iloc[-200:].copy())
+            except Exception:
+                pass
+            return df
+        wrapper._orb_wrapped = True
+        if not getattr(orig, "_orb_wrapped", False):
+            ls.fetch_intraday_history = wrapper
+        _wrapped["done"] = True
+    except Exception as e:
+        log.warning("ORB watch: could not reuse other scans' candles: %s", e)
+
+
+def _from_other_scans(sid, now_ist=None, now_epoch=None):
+    """A fresh copy held by another scan's download, or None. Fresh = it holds the candle that closed last AND was downloaded after that candle ended."""
+    try:
+        if not REUSE or sid not in _recent:
+            return None
+        now_ist = now_ist or _ctx["now"]
+        if now_ist is None:
+            return None
+        t_dl, df = _recent[sid]
+        ep = now_epoch if now_epoch is not None else time.time()
+        if ep - t_dl > 600:
+            return None
+        # the candle that just closed started at: now minus 5 minutes, rounded down to a 5-minute mark (IST wall clock)
+        m = now_ist.hour * 60 + now_ist.minute
+        last_start = ((m - 5) // 5) * 5                       # minutes since midnight IST
+        # the download must have happened at least 5 seconds after that candle ended
+        ended_ist = now_ist.replace(hour=(last_start + 5) // 60, minute=(last_start + 5) % 60, second=0, microsecond=0)
+        ended_epoch = ended_ist.timestamp()
+        if t_dl < ended_epoch + 5:
+            return None
+        ist = df.index + pd.Timedelta(minutes=330)
+        today = now_ist.date()
+        mm = [(t.hour * 60 + t.minute) for t in ist if t.date() == today]
+        if not mm or max(mm) < last_start:
+            return None
+        return df
+    except Exception:
+        return None
 
 
 def check_once(now_ist, fetch=None, rows=None):
@@ -289,7 +398,15 @@ def check_once(now_ist, fetch=None, rows=None):
     fetch = fetch or _fetch
     today = now_ist.strftime("%Y-%m-%d")
     _load_state(today)
+    _ctx["now"] = now_ist
+    _stat["reused"] = _stat["own"] = 0
+    _install_recorder()
+    for _k in [k for k, v in _recent.items() if time.time() - v[0] > 1200]:
+        _recent.pop(_k, None)
     watch = watched_stocks(today, rows)
+    for _s, _v in spurt10_stocks(today).items():              # ADDED: the Spurt10 page's stocks are watched too (earliest arrival wins)
+        if (_s not in watch or _v[0] < watch[_s][0]) and (_s in watch or len(watch) < MAX_WATCH):
+            watch[_s] = _v
     sent = 0
     for sym, (seen, first_title) in watch.items():
         if "%s|UP" % sym in _state["alerted"] and "%s|DOWN" % sym in _state["alerted"]:
@@ -336,7 +453,7 @@ def loop():
                     done_slot = slot
                     t0 = time.time()
                     n = check_once(now)
-                    log.info("ORB watch: check done in %.0f s, %s new alert(s)", time.time() - t0, n)
+                    log.info("ORB watch: check done in %.0f s, %s new alert(s), candles reused from other scans %s, own Dhan calls %s", time.time() - t0, n, _stat["reused"], _stat["own"])
         except Exception as e:
             log.exception("ORB watch cycle failed: %s", e)
         time.sleep(15)
