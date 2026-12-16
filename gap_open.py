@@ -1,3 +1,4 @@
+# VERSION: gap_open v+alertsoff (16 Dec 2026) = unchanged except NTFY_ALERT = False (phone alerts OFF); the page and CSV still fill.
 """
 GAP UP / GAP DOWN AT THE OPEN, WITH OR WITHOUT A SPURT  (tab "Gap at open" on /spurt10 -> /spurt10_gapopen    csv: /gap_open.csv)          ADDED 16 Nov
 
@@ -37,7 +38,7 @@ IST = sp.IST
 
 ON = True
 GAP_PCT = 4.0                  # the open must be MORE than this % away from the previous close
-NTFY_ALERT = True              # phone alert (before 09:20)
+NTFY_ALERT = False             # 16 Dec 2026: scan is on again, phone alert OFF (was True)
 FIRST_SCAN = 9 * 60 + 16       # minutes of the day: the scans run from 09:16 ...
 LAST_SCAN = 9 * 60 + 19        # ... to 09:19 (one scan a minute); the alert is therefore always before 09:20
 CANDLE_PASS = 9 * 60 + 21      # the real first-candle volume x

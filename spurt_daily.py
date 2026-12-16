@@ -1,3 +1,4 @@
+# VERSION: spurt_daily v+alertsoff (16 Dec 2026) = the scan, the touch watch, the rejection table, the pages and CSVs are unchanged; the three phone alerts (daily list, touch, rejection) are OFF: set ALERTS_ON = True to bring them back.
 """
 Daily volume spurt + daily support / resistance zones (page /spurt_daily).
 
@@ -48,6 +49,7 @@ RUN_AT_MIN = 16 * 60 + 45    # 16:45 IST (the swing scan runs at 16:00, so this 
 TOP_N = 100
 ALERT_MAX_LINES = 12
 
+ALERTS_ON = False              # 16 Dec 2026: this scan was switched off for memory and is on again; its phone alerts stay OFF (pages and CSVs still fill)
 RESULTS_DIR = sp.RESULTS_DIR
 JSON_PATH = os.path.join(RESULTS_DIR, "spurt_daily.json")
 CSV_PATH = os.path.join(RESULTS_DIR, "spurt_daily.csv")
@@ -303,6 +305,8 @@ def _append_history(rows, meta):
 
 
 def _send_alert(rows, meta):
+    if not ALERTS_ON:
+        return
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     if not (sp.NTFY_ON and topic):
         return
@@ -433,6 +437,8 @@ def _prep_today(today):
 
 
 def _touch_notify(hits):
+    if not ALERTS_ON:
+        return
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     if not (sp.NTFY_ON and topic and hits):
         return
@@ -636,6 +642,8 @@ def _rej_candle(sym, sid):
 
 
 def _rej_notify(rows, upper=False):
+    if not ALERTS_ON:
+        return
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     if not (sp.NTFY_ON and topic and rows):
         return

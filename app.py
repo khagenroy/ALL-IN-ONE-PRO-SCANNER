@@ -1,3 +1,4 @@
+# VERSION: 16 Dec 2026 (v3) = v2 + the 11 loops that were switched OFF on 2 Dec to save memory are ON again by default (Render now has 1 CPU / 2 GB): gainers, volspurt, spurtpb, sma200, confluence studies, spurt_daily (with its same-day touch watch), oizones, orb, invest, spz, gap_open. MCX and CRYPTO stay off (they moved to the F&O scanner on 14 Nov, not for memory). A Render setting NAME=false still switches any one of them off again. Their PHONE ALERTS stay off (see spurt_daily.py, invest_live.py, spz_live.py, gap_open.py): the pages and CSVs fill as usual. Nothing else changed.
 # VERSION: 12 Dec 2026 (v2) - scanner token renewal started from here (dhan_token_renew.py) + admin page /admin/token_renew, nothing else changed.
 # CHANGED 2 Dec 2026 (memory): these loops now start OFF by default - gainers, volspurt, spurtpb, sma200, confluence studies, spurt_daily, oizones, orb, invest, spz, gap_open (not used). Switch one back on with its env var = true.
 """
@@ -166,7 +167,7 @@ def _swing_loop():
             time.sleep(300)
 
 
-GAINERS_AUTORUN = os.environ.get("GAINERS_STUDY_AUTORUN", "false").strip().lower() == "true"
+GAINERS_AUTORUN = os.environ.get("GAINERS_STUDY_AUTORUN", "true").strip().lower() == "true"
 GAINERS_RUN_AFTER = (16, 30)       # IST - after the intraday/swing scans have had their turn
 GAINERS_RETRY_COOLDOWN_SECONDS = 1800
 
@@ -211,7 +212,7 @@ def _gainers_loop():
             time.sleep(300)
 
 
-VOLSPURT_AUTORUN = os.environ.get("VOLSPURT_STUDY_AUTORUN", "false").strip().lower() == "true"
+VOLSPURT_AUTORUN = os.environ.get("VOLSPURT_STUDY_AUTORUN", "true").strip().lower() == "true"
 VOLSPURT_RUN_AFTER = (17, 30)      # IST - after the gainers study (16:30) has finished
 VOLSPURT_RETRY_COOLDOWN_SECONDS = 1800
 
@@ -256,7 +257,7 @@ def _volspurt_loop():
             time.sleep(300)
 
 
-SPURTPB_AUTORUN = os.environ.get("SPURTPB_STUDY_AUTORUN", "false").strip().lower() == "true"
+SPURTPB_AUTORUN = os.environ.get("SPURTPB_STUDY_AUTORUN", "true").strip().lower() == "true"
 SPURTPB_RUN_AFTER = (18, 30)       # IST - after the volume-spurt backtest (17:30) has finished
 SPURTPB_RETRY_COOLDOWN_SECONDS = 1800
 
@@ -301,7 +302,7 @@ def _spurtpb_loop():
             time.sleep(300)
 
 
-SMA200_AUTORUN = os.environ.get("SMA200_STUDY_AUTORUN", "false").strip().lower() == "true"
+SMA200_AUTORUN = os.environ.get("SMA200_STUDY_AUTORUN", "true").strip().lower() == "true"
 SMA200_RUN_AFTER = (19, 30)        # IST - after the other research studies (16:30 / 17:30 / 18:30) have finished
 SMA200_RETRY_COOLDOWN_SECONDS = 1800
 
@@ -346,7 +347,7 @@ def _sma200_loop():
             time.sleep(300)
 
 
-CONFLUENCE_AUTORUN = os.environ.get("CONFLUENCE_STUDY_AUTORUN", "false").strip().lower() == "true"
+CONFLUENCE_AUTORUN = os.environ.get("CONFLUENCE_STUDY_AUTORUN", "true").strip().lower() == "true"
 CONFLUENCE_RUN_AFTER = (20, 30)    # IST - after the SMA200 study (19:30)
 CONFLUENCE_RETRY_COOLDOWN_SECONDS = 1800
 
@@ -392,7 +393,7 @@ def _confluence_loop():
 
 SPURT10_AUTORUN = os.environ.get("SPURT10_AUTORUN", "true").strip().lower() == "true"
 
-SPURT_DAILY_AUTORUN = os.environ.get("SPURT_DAILY_AUTORUN", "false").strip().lower() == "true"
+SPURT_DAILY_AUTORUN = os.environ.get("SPURT_DAILY_AUTORUN", "true").strip().lower() == "true"
 
 
 def _spurt_daily_loop():
@@ -442,7 +443,7 @@ try:
 except Exception as _e:
     log.error(f"Start-up import of spurt10_live / invest_live failed: {_e}")
 
-OIZONES_AUTORUN = os.environ.get("OIZONES_AUTORUN", "false").strip().lower() == "true"
+OIZONES_AUTORUN = os.environ.get("OIZONES_AUTORUN", "true").strip().lower() == "true"
 
 
 def _oizones_loop():
@@ -456,7 +457,7 @@ def _oizones_loop():
 if OIZONES_AUTORUN:
     threading.Thread(target=_oizones_loop, daemon=True, name="oizones-autorun").start()
 
-ORB_AUTORUN = os.environ.get("ORB_AUTORUN", "false").strip().lower() == "true"
+ORB_AUTORUN = os.environ.get("ORB_AUTORUN", "true").strip().lower() == "true"
 
 
 def _orb_loop():
@@ -472,14 +473,14 @@ if ORB_AUTORUN:
 
 if SPURT10_AUTORUN:
     threading.Thread(target=_spurt10_loop, daemon=True, name="spurt10-autorun").start()
-    if os.environ.get("GAP_OPEN_AUTORUN", "false").strip().lower() == "true":
+    if os.environ.get("GAP_OPEN_AUTORUN", "true").strip().lower() == "true":
         threading.Thread(target=_gap_open_loop, daemon=True, name="gap-open").start()
     threading.Thread(target=_swing_page_loop, daemon=True, name="swing-page").start()
 
 if SPURT_DAILY_AUTORUN:
     threading.Thread(target=_spurt_daily_loop, daemon=True, name="spurt-daily-autorun").start()
 
-INVEST_AUTORUN = os.environ.get("INVEST_AUTORUN", "false").strip().lower() == "true"
+INVEST_AUTORUN = os.environ.get("INVEST_AUTORUN", "true").strip().lower() == "true"
 
 
 def _invest_loop():
@@ -523,7 +524,7 @@ def _crypto_loop():
 if CRYPTO_AUTORUN:
     threading.Thread(target=_crypto_loop, daemon=True, name="crypto-autorun").start()
 
-SPZ_AUTORUN = os.environ.get("SPZ_AUTORUN", "false").strip().lower() == "true"
+SPZ_AUTORUN = os.environ.get("SPZ_AUTORUN", "true").strip().lower() == "true"
 
 
 def _spz_loop():

@@ -1,3 +1,4 @@
+# VERSION: spz_live v+alertsoff (16 Dec 2026) = unchanged except SPZ_NTFY now defaults to false (phone alerts OFF); paper trades, page and CSV still work. SPZ_NTFY=true in Render brings the alerts back.
 """
 SPURT-AT-ZONE REVERSAL  (page: /spz    csv: /spz.csv)      PAPER TRADES + PHONE ALERTS ONLY - it never sends an order.
 
@@ -91,7 +92,7 @@ def cfg():
         "cutoff_min": _hhmm("SPZ_CUTOFF", "14:30"),
         "sides": os.environ.get("SPZ_SIDES", "both").strip().lower(),
         "risk_rs": _f("SPZ_PAPER_RISK_RS", 2000),
-        "ntfy": os.environ.get("SPZ_NTFY", "true").strip().lower() == "true",
+        "ntfy": os.environ.get("SPZ_NTFY", "false").strip().lower() == "true",
         "ntfy_max": int(_f("SPZ_NTFY_MAX_PER_DAY", 40)),
         "workers": int(_f("SPZ_WORKERS", 4)),
     }

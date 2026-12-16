@@ -1,3 +1,4 @@
+# VERSION: invest_live v+alertsoff (16 Dec 2026) = unchanged except the phone alert is OFF (ALERTS_ON = False below); the page and CSV still fill.
 """
 INVESTING SCAN  (page: /invest   csv: /invest.csv, /invest_history.csv)
 
@@ -448,7 +449,12 @@ def _write(rows, meta):
     os.replace(SCORES_PATH + ".tmp", SCORES_PATH)
 
 
+ALERTS_ON = False   # 16 Dec 2026: scan is on again, phone alert stays OFF
+
+
 def _alert(rows, meta):
+    if not ALERTS_ON:
+        return
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     top = [r for r in rows if r["score"] >= ALERT_MIN_SCORE]
     if not (sp.NTFY_ON and topic and top):
