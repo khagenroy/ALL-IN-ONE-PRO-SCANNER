@@ -1,4 +1,5 @@
-# VERSION: spurt_daily v+alertsoff (16 Dec 2026) = the scan, the touch watch, the rejection table, the pages and CSVs are unchanged; the three phone alerts (daily list, touch, rejection) are OFF: set ALERTS_ON = True to bring them back.
+# VERSION: spurt_daily v+live (18 Dec 2026) = ADDS a LIVE volume-spurt list during market hours (09:30-15:30, every 5 min; a stock stays on the list all day because the day volume only grows). The 16:45 scan, the touch watch, rejections and CSVs are unchanged.
+# (previous: spurt_daily v+alertsoff (16 Dec 2026) = the scan, the touch watch, the rejection table, the pages and CSVs are unchanged; the three phone alerts (daily list, touch, rejection) are OFF: set ALERTS_ON = True to bring them back.
 """
 Daily volume spurt + daily support / resistance zones (page /spurt_daily).
 
@@ -55,12 +56,19 @@ JSON_PATH = os.path.join(RESULTS_DIR, "spurt_daily.json")
 CSV_PATH = os.path.join(RESULTS_DIR, "spurt_daily.csv")
 HIST_PATH = os.path.join(RESULTS_DIR, "spurt_daily_history.csv")
 
+import threading as _thq
+_QL = _thq.Lock()
 _state = {"last_run_date": None, "running": False}
 
 
 # ---------------------------------------------------------------- data
 def _fetch_quotes(uni):
-    """{symbol: dict(px, vol, open, high, low, spread)} via marketfeed/quote, 1000 ids per call."""
+    """{symbol: dict(px, vol, open, high, low, spread)} via marketfeed/quote, 1000 ids per call. ADDED 18 Dec: one caller at a time (the live list and the touch watch share the Dhan quote limit)."""
+    with _QL:
+        return _fetch_quotes_raw(uni)
+
+
+def _fetch_quotes_raw(uni):
     by_id = {sid: sym for sym, sid in uni}
     ids = [int(s) for s in by_id]
     out = {}
@@ -368,6 +376,9 @@ def _zone_nums(txt):
         return None
 
 
+_AVGS = {}    # ADDED 18 Dec: {symbol: (50-day average volume, last close)} of every stock the morning prep read
+
+
 def _prep_one(sym, sid, today):
     """{avg, close, resistance 'lo-hi'} from the EARLIER daily candles of a stock (same cleaning as _score), or None. Never raises."""
     try:
@@ -390,6 +401,7 @@ def _prep_one(sym, sid, today):
         close = float(df["close"].iloc[-1])
         if avg < MIN_AVG_VOL or close < sp.MIN_PRICE * 0.8 or avg * close < MIN_TURNOVER / TOUCH_MIN_MULT * 0.8:
             return None
+        _AVGS[sym] = (avg, close)                         # ADDED 18 Dec: kept for the live list (also for stocks without a daily resistance zone)
         zdf = df[_oc].copy()
         try:
             zdf.index = pd.DatetimeIndex(pd.to_datetime(list(df["d"])))
@@ -414,6 +426,8 @@ def _prep_today(today):
         with open(PREP_PATH) as f:
             d = json.load(f)
         if d.get("date") == today_s and d.get("stocks"):
+            for _k, _v in (d.get("avgs") or {}).items():       # ADDED 18 Dec
+                _AVGS[_k] = (float(_v[0]), float(_v[1]))
             return d["stocks"]
     except Exception:
         pass
@@ -431,7 +445,7 @@ def _prep_today(today):
             raise RuntimeError("Dhan sent no daily candles (HTTP / token problem?)")
     os.makedirs(RESULTS_DIR, exist_ok=True)
     with open(PREP_PATH + ".tmp", "w") as f:
-        json.dump({"date": today_s, "stocks": out}, f)
+        json.dump({"date": today_s, "stocks": out, "avgs": {k: list(v) for k, v in _AVGS.items()}}, f)
     os.replace(PREP_PATH + ".tmp", PREP_PATH)
     log.info(f"Spurt daily touch: prepared {len(out)} stocks (of {len(uni)}) with a 50-day average and a daily resistance zone")
     return out
@@ -809,6 +823,142 @@ def touch_loop():
         time.sleep(TOUCH_EVERY_S)
 
 
+
+# ---------------------------------------------------------------- ADDED 18 Dec 2026: LIVE volume-spurt list during market hours
+# Same rule as the 16:45 scan (volume so far today / 50-day average volume >= MIN_MULT, liquid, same filters) but looked at every LIVE_EVERY_MIN minutes
+# from LIVE_FROM_MIN to LIVE_TO_MIN. The day volume only grows, so a stock that reached the multiple STAYS on the list for the rest of the day (its multiple is
+# updated). The list is on /spurt_daily (top). The 16:45 scan, the touch watch and all CSVs are unchanged. Display only: no alert, no order.
+LIVE_ON = os.environ.get("SPURT_DAILY_LIVE", "true").strip().lower() == "true"
+LIVE_EVERY_MIN = int(float(os.environ.get("SPURT_DAILY_LIVE_EVERY", "5") or "5"))
+LIVE_FROM_MIN = 9 * 60 + 30      # the first minutes of the day are thin: first look at 09:30
+LIVE_TO_MIN = 15 * 60 + 30
+LIVE_PATH = os.path.join(RESULTS_DIR, "spurt_daily_live.json")
+_LIVE = {"date": None, "rows": {}, "run": ""}
+
+
+def _live_load(today_s):
+    try:
+        with open(LIVE_PATH) as f:
+            d = json.load(f)
+        if d.get("date") == today_s:
+            return {"date": today_s, "rows": dict(d.get("rows") or {}), "run": d.get("run", "")}
+    except Exception:
+        pass
+    return {"date": today_s, "rows": {}, "run": ""}
+
+
+def _live_avg_fill(names, today):
+    """Stocks with no 50-day average yet (e.g. the scanner restarted after the 08:45 prep, an old prep file) get it from their daily candles, 3 per second at most. Never raises."""
+    n = 0
+    sid_of = dict(sp._load_universe())
+    for sym in names:
+        if sym in _AVGS or sym not in sid_of:
+            continue
+        try:
+            r = _prep_one(sym, sid_of[sym], today)          # fills _AVGS as a side effect
+            _LAST.pop(sym, None)                            # do not keep the candles in memory
+            if sym not in _AVGS:
+                _AVGS[sym] = (0.0, 0.0)                     # no usable history: do not try again today
+        except Exception:
+            _AVGS[sym] = (0.0, 0.0)
+        n += 1
+        time.sleep(0.35)
+    return n
+
+
+def _live_cycle(now):
+    today_s = now.strftime("%Y-%m-%d")
+    if _LIVE["date"] != today_s:
+        _LIVE.update(_live_load(today_s))
+    uni = sp._load_universe()
+    quotes = _fetch_quotes(uni)
+    names = _liquid(quotes)
+    if len(names) < 50:
+        return
+    missing = [s_ for s_ in names if s_ not in _AVGS]
+    if missing:
+        _live_avg_fill(missing, now.date())
+    try:
+        _nws = sp.news_symbols()
+    except Exception:
+        _nws = set()
+    stamp = now.strftime("%H:%M")
+    for sym in names:
+        a = _AVGS.get(sym)
+        q = quotes.get(sym)
+        if not a or not q or a[0] < MIN_AVG_VOL or a[1] <= 0:
+            continue
+        mult = q["vol"] / a[0]
+        if mult < MIN_MULT:
+            continue
+        chg = round((q["px"] / a[1] - 1.0) * 100.0, 2)
+        if abs(chg) > SPLIT_JUMP * 100.0:                     # split / demerger ex-date
+            continue
+        r = _LIVE["rows"].get(sym)
+        if r is None:
+            r = {"symbol": sym, "first_time": stamp, "first_mult": round(mult, 2), "first_price": round(q["px"], 2)}
+            _LIVE["rows"][sym] = r
+        r.update({"price": round(q["px"], 2), "day_chg_pct": chg, "day_vol": int(q["vol"]), "avg_vol": int(a[0]), "multiple": round(max(mult, r.get("multiple", 0)), 2),
+                  "ohlc": (q["open"], q["high"], q["low"], q["px"]), "since_pct": round((q["px"] / r["first_price"] - 1.0) * 100.0, 2), "news": sym in _nws, "seen": stamp})
+    _LIVE["run"] = now.strftime("%Y-%m-%d %H:%M:%S IST")
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+    with open(LIVE_PATH + ".tmp", "w") as f:
+        json.dump({"date": today_s, "run": _LIVE["run"], "rows": _LIVE["rows"]}, f)
+    os.replace(LIVE_PATH + ".tmp", LIVE_PATH)
+    log.info(f"Spurt daily live: {len(_LIVE['rows'])} stocks at {MIN_MULT:g}x or more so far today ({len(names)} liquid stocks looked at)")
+
+
+def live_loop():
+    if not LIVE_ON:
+        return
+    log.info(f"Spurt daily LIVE list started - every {LIVE_EVERY_MIN} min from 09:30 to 15:30 (Mon-Fri).")
+    time.sleep(150)
+    last_slot, fails = None, 0
+    while True:
+        try:
+            now = datetime.now(IST)
+            m = now.hour * 60 + now.minute
+            if now.weekday() < 5 and LIVE_FROM_MIN <= m <= LIVE_TO_MIN:
+                slot = (now.strftime("%Y-%m-%d"), m // max(LIVE_EVERY_MIN, 1))
+                if slot != last_slot:
+                    last_slot = slot
+                    _live_cycle(now)
+                    fails = 0
+        except Exception as e:
+            fails += 1
+            if fails <= 3 or fails % 20 == 0:
+                log.warning(f"Spurt daily live list failed ({fails}): {e}")
+        time.sleep(20)
+
+
+def _live_html():
+    """The live list for the top of /spurt_daily. Never raises."""
+    try:
+        if not LIVE_ON:
+            return ""
+        today_s = datetime.now(IST).strftime("%Y-%m-%d")
+        d = _LIVE if _LIVE.get("date") == today_s else _live_load(today_s)
+        rows = sorted(d["rows"].values(), key=lambda r: -r.get("multiple", 0))
+        def col(v):
+            return "#0a7d33" if (v or 0) > 0 else "#c62828" if (v or 0) < 0 else "#555"
+        def pct(v):
+            return "-" if v is None else f'<span style="color:{col(v)}">{v:+.2f}%</span>'
+        def _hl(r):
+            return ' style="background:#ffe066"' if r["multiple"] >= ALERT_MULT else ""
+        body = "".join(
+            f"<tr><td>{i}</td><td>{sp._tvl(r['symbol'])}{' (news)' if r.get('news') else ''}</td><td>{r['price']:.2f}</td><td>{pct(r.get('day_chg_pct'))}</td>"
+            f"<td>{r['day_vol']:,}</td><td>{r['avg_vol']:,}</td><td{_hl(r)}><b>{r['multiple']:.2f}x</b></td>"
+            f"<td>{r['first_time']}</td><td>{r['first_mult']:.2f}x</td><td>{r['first_price']:.2f}</td><td>{pct(r.get('since_pct'))}</td></tr>"
+            for i, r in enumerate(rows[:TOP_N], 1)) or '<tr><td colspan="11" style="text-align:center">No stock has reached the volume spurt yet today (first look 09:30).</td></tr>'
+        return (f'<h2>Live today &mdash; volume so far vs the {AVG_LEN}-day average ({len(rows)})</h2>'
+                f'<div class="m">Looked at every {LIVE_EVERY_MIN} min, 09:30-15:30 (last look: {d.get("run") or "none yet"}). A stock stays on this list once it reaches {MIN_MULT:g}x, because the day volume only grows. '
+                f'"Since first seen" = price now vs the price when it first appeared. The full-day list below is made after 16:45.</div>'
+                '<div class="w"><table class="sp"><tr><th>#</th><th>Symbol</th><th>Price</th><th>Day %</th><th>Volume so far</th><th>50-day avg vol</th><th>Multiple</th>'
+                '<th>First seen</th><th>Multiple then</th><th>Price then</th><th>Since first seen</th></tr>' + body + '</table></div><hr>')
+    except Exception as e:
+        log.warning(f"Spurt daily live table failed: {e}")
+        return ""
+
 # ---------------------------------------------------------------- page
 _LEGEND = sp.LEGEND.split(' <span style="background:#f08d84;padding:2px 8px;border:1px solid #c9564c">Offers')[0]      # same colour key as /spurt10, without the Offers % entry
 
@@ -854,7 +1004,7 @@ def page_html():
             '.m{color:#555;font-size:13px;margin:6px 0 12px}th{position:sticky;top:0;z-index:5;box-shadow:0 1px 0 #555}</style></head><body>')      # no overflow wrapper: it would stop the heading row from freezing
     try:
         if not os.path.exists(JSON_PATH):
-            return (head + _touch_html() + "<h2>Daily Volume Spurt</h2><p>No daily scan has run yet. It runs once a day after the market closes (16:45 IST, Mon-Fri) "
+            return (head + _live_html() + _touch_html() + "<h2>Daily Volume Spurt</h2><p>No daily scan has run yet. It runs once a day after the market closes (16:45 IST, Mon-Fri) "
                     "and shows the stocks whose volume today is 2x or more of their 50-day average, with daily support / resistance zones.</p></body></html>")
         with open(JSON_PATH) as f:
             d = json.load(f)
@@ -889,7 +1039,7 @@ def page_html():
             f"<td{sp._zbg(r.get('at_zone'), 'SUPPORT')}>{sp._zc(r, 'support')}</td><td{sp._zbg(r.get('at_zone'), 'RESISTANCE')}>{sp._zc(r, 'resistance')}</td>"
             f"<td>{sp._zv(r.get('zone_view'), r.get('zone_src'))}</td>{_fund_cell(r['symbol'])}</tr>"
             for i, r in enumerate(shown, 1)) or '<tr><td colspan="12">No stock reached the daily spurt today.</td></tr>'
-        return (head + _touch_html() + f'<h2>Daily Volume Spurt &mdash; today\'s volume vs the {meta["avg_len"]}-day average volume</h2>'
+        return (head + _live_html() + _touch_html() + f'<h2>Daily Volume Spurt &mdash; today\'s volume vs the {meta["avg_len"]}-day average volume</h2>'
                 f'<div class="m">Scan of {meta["date"]}: {meta["run"]} (took {meta["took_s"]}s) &middot; {meta["liquid"]} liquid NSE stocks scanned '
                 f'(price &ge; {sp.MIN_PRICE:.0f}, traded &ge; Rs {MIN_TURNOVER / 1e7:g} crore, thin spreads left out), {meta["listed"]} at {meta["min_mult"]:g}x or more '
                 f'&middot; runs once a day after 16:45 IST &middot; phone alert at {meta["alert_mult"]:g}x or more when the price is AT a daily zone &middot; {_LEGEND} &middot; '
@@ -1031,6 +1181,7 @@ def loop():
     log.info("Spurt daily autorun started - once a day after 16:45 IST (Mon-Fri); catch-up 15 min after a restart if today's scan is missing.")
     import threading
     threading.Thread(target=touch_loop, daemon=True, name="spurt-daily-touch").start()
+    threading.Thread(target=live_loop, daemon=True, name="spurt-daily-live").start()      # ADDED 18 Dec: live list during market hours
     threading.Thread(target=_fund_start_saved, daemon=True, name="spurt-daily-fund-saved").start()      # ADDED 17 Dec: fill the missing fundamentals of the last saved scan      # ADDED: live resistance-touch watch
     time.sleep(900)                                       # stay out of the way of the start-up scans
     fails = 0
