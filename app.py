@@ -1,4 +1,4 @@
-# VERSION: 18 Dec 2026 (v6) = v5 + new page /spurt_retrace and download /spurt_retrace.csv (stocks of the STRONG table of /spurt_daily waiting to cross the high of their spurt day). Nothing else changed.
+# VERSION: 18 Dec 2026 (v6) = v5 + new page 'Spurts Retracement Daily' /spurts_retrace_daily and download /spurts_retrace_daily.csv (stocks of the STRONG table of /spurt_daily waiting to cross the high of their spurt day). Nothing else changed.
 # VERSION: 17 Dec 2026 (v5) = v4.1 + ORB WATCH page /orb_watch (and orb_watch.csv, a tile on the home page) + every stock that comes to the Alerts page (Scanner tab) is watched for its 15-minute opening-range break (a 5-minute candle CLOSING above the range high or below the range low); the alert 'ORB 15-min BREAK UP/DOWN - SYMBOL' is written to the same Alerts page (see orb_watch.py). Nothing else changed.
 # VERSION: 16 Dec 2026 (v4.1) = v3 + new download /spurt10_daily.csv (and its link is added to the saved /spurt10 page at once) (one Spurt10 csv per day, see spurt10_live.py v2.7). Nothing else changed.
 # VERSION: 16 Dec 2026 (v3) = v2 + the 11 loops that were switched OFF on 2 Dec to save memory are ON again by default (Render now has 1 CPU / 2 GB): gainers, volspurt, spurtpb, sma200, confluence studies, spurt_daily (with its same-day touch watch), oizones, orb, invest, spz, gap_open. MCX and CRYPTO stay off (they moved to the F&O scanner on 14 Nov, not for memory). A Render setting NAME=false still switches any one of them off again. Their PHONE ALERTS stay off (see spurt_daily.py, invest_live.py, spz_live.py, gap_open.py): the pages and CSVs fill as usual. Nothing else changed.
@@ -703,19 +703,19 @@ def spurt_daily_follow_csv():
     return _serve_csv("spurt_daily_follow.csv", "daily_spurt_follow_30d.csv")
 
 
-@app.route("/spurt_retrace", methods=["GET"])           # ADDED 18 Dec 2026: stocks of the STRONG table that have not yet crossed the high of their spurt day
-def spurt_retrace_page():
+@app.route("/spurts_retrace_daily", methods=["GET"])           # ADDED 18 Dec 2026: stocks of the STRONG table of /spurt_daily that have not yet crossed the high of their spurt day
+def spurts_retrace_daily_page():
     try:
-        import spurt_retrace
-        return spurt_retrace.page_html()
+        import spurts_retrace_daily
+        return spurts_retrace_daily.page_html()
     except Exception:
-        log.exception("/spurt_retrace failed")
-        return "<p>Spurt retracement page failed - see the logs.</p>", 500
+        log.exception("/spurts_retrace_daily failed")
+        return "<p>Spurts Retracement Daily page failed - see the logs.</p>", 500
 
 
-@app.route("/spurt_retrace.csv", methods=["GET"])
-def spurt_retrace_csv():
-    return _serve_csv("spurt_retrace.csv", "spurt_retrace_" + datetime.now(IST).strftime("%d-%m-%Y") + ".csv")
+@app.route("/spurts_retrace_daily.csv", methods=["GET"])
+def spurts_retrace_daily_csv():
+    return _serve_csv("spurts_retrace_daily.csv", "spurts_retrace_daily_" + datetime.now(IST).strftime("%d-%m-%Y") + ".csv")
 
 
 @app.route("/spurt_daily", methods=["GET"])

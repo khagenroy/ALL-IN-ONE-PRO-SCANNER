@@ -1,4 +1,4 @@
-# VERSION: spurt_daily v+deliv3 (18 Dec 2026) = v+deliv2 + the STRONG stocks are handed to the new /spurt_retrace list after the delivery % is filled. v+deliv2 = v+deliv + a STRONG table at the top of /spurt_daily: volume 10x or more AND delivery % above 50 AND the day closed within the top 25% of its high-low range. (v+deliv:  = ADDS a DELIVERY % column (NSE's own delivered-quantity share of the day's traded quantity) to /spurt_daily and spurt_daily.csv. The NSE file comes out about 18:00-19:30 IST, so the column fills itself automatically after that (checked every 10 min until 23:00); until then it shows 'after 18:30'. Everything else unchanged.)
+# VERSION: spurt_daily v+deliv3 (18 Dec 2026) = v+deliv2 + the STRONG stocks are handed to the new /spurts_retrace_daily list after the delivery % is filled. v+deliv2 = v+deliv + a STRONG table at the top of /spurt_daily: volume 10x or more AND delivery % above 50 AND the day closed within the top 25% of its high-low range. (v+deliv:  = ADDS a DELIVERY % column (NSE's own delivered-quantity share of the day's traded quantity) to /spurt_daily and spurt_daily.csv. The NSE file comes out about 18:00-19:30 IST, so the column fills itself automatically after that (checked every 10 min until 23:00); until then it shows 'after 18:30'. Everything else unchanged.)
 # VERSION: spurt_daily v+live (18 Dec 2026) = ADDS a LIVE volume-spurt list during market hours (09:30-15:30, every 5 min; a stock stays on the list all day because the day volume only grows). The 16:45 scan, the touch watch, rejections and CSVs are unchanged.
 # (previous: spurt_daily v+alertsoff (16 Dec 2026) = the scan, the touch watch, the rejection table, the pages and CSVs are unchanged; the three phone alerts (daily list, touch, rejection) are OFF: set ALERTS_ON = True to bring them back.
 """
@@ -1271,11 +1271,11 @@ def _deliv_cycle(now):
         pass
     log.info("Spurt daily delivery %%: filled from NSE file (%d stocks, applied=%s)" % (len(mp), ok))
     if ok:
-        try:                                                   # ADDED 18 Dec: the STRONG stocks go to the retracement list (page /spurt_retrace)
-            import spurt_retrace
-            spurt_retrace.add_today(today_s)
+        try:                                                   # ADDED 18 Dec: the STRONG stocks go to the retracement list (page /spurts_retrace_daily)
+            import spurts_retrace_daily
+            spurts_retrace_daily.add_today(today_s)
         except Exception as e:
-            log.warning(f"Spurt retrace add failed: {e}")
+            log.warning(f"Spurts retrace daily add failed: {e}")
 
 
 def deliv_loop():
@@ -1350,10 +1350,10 @@ def loop():
     threading.Thread(target=live_loop, daemon=True, name="spurt-daily-live").start()
     threading.Thread(target=deliv_loop, daemon=True, name="spurt-daily-deliv").start()
     try:
-        import spurt_retrace
-        threading.Thread(target=spurt_retrace.loop, daemon=True, name="spurt-retrace").start()      # ADDED 18 Dec: evening check of the retracement list
+        import spurts_retrace_daily
+        threading.Thread(target=spurts_retrace_daily.loop, daemon=True, name="spurt-retrace").start()      # ADDED 18 Dec: evening check of the retracement list
     except Exception as e:
-        log.warning(f"Spurt retrace not started: {e}")      # ADDED 18 Dec: delivery % from the NSE file after ~18:30      # ADDED 18 Dec: live list during market hours
+        log.warning(f"Spurts retrace daily not started: {e}")      # ADDED 18 Dec: delivery % from the NSE file after ~18:30      # ADDED 18 Dec: live list during market hours
     threading.Thread(target=_fund_start_saved, daemon=True, name="spurt-daily-fund-saved").start()      # ADDED 17 Dec: fill the missing fundamentals of the last saved scan      # ADDED: live resistance-touch watch
     time.sleep(900)                                       # stay out of the way of the start-up scans
     fails = 0
