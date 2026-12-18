@@ -1,3 +1,4 @@
+# VERSION: spurt_daily v+deliv3 (18 Dec 2026) = v+deliv2 + the STRONG stocks are handed to the new /spurt_retrace list after the delivery % is filled. v+deliv2 = v+deliv + a STRONG table at the top of /spurt_daily: volume 10x or more AND delivery % above 50 AND the day closed within the top 25% of its high-low range. (v+deliv:  = ADDS a DELIVERY % column (NSE's own delivered-quantity share of the day's traded quantity) to /spurt_daily and spurt_daily.csv. The NSE file comes out about 18:00-19:30 IST, so the column fills itself automatically after that (checked every 10 min until 23:00); until then it shows 'after 18:30'. Everything else unchanged.)
 # VERSION: spurt_daily v+live (18 Dec 2026) = ADDS a LIVE volume-spurt list during market hours (09:30-15:30, every 5 min; a stock stays on the list all day because the day volume only grows). The 16:45 scan, the touch watch, rejections and CSVs are unchanged.
 # (previous: spurt_daily v+alertsoff (16 Dec 2026) = the scan, the touch watch, the rejection table, the pages and CSVs are unchanged; the three phone alerts (daily list, touch, rejection) are OFF: set ALERTS_ON = True to bring them back.
 """
@@ -1037,9 +1038,9 @@ def page_html():
             f"<td>{r['day_vol']:,}</td><td>{r['avg_vol']:,}</td>"
             f"<td{mstyle(r)}><b>{r['multiple']:.2f}x</b></td>"
             f"<td{sp._zbg(r.get('at_zone'), 'SUPPORT')}>{sp._zc(r, 'support')}</td><td{sp._zbg(r.get('at_zone'), 'RESISTANCE')}>{sp._zc(r, 'resistance')}</td>"
-            f"<td>{sp._zv(r.get('zone_view'), r.get('zone_src'))}</td>{_fund_cell(r['symbol'])}</tr>"
-            for i, r in enumerate(shown, 1)) or '<tr><td colspan="12">No stock reached the daily spurt today.</td></tr>'
-        return (head + _live_html() + _touch_html() + f'<h2>Daily Volume Spurt &mdash; today\'s volume vs the {meta["avg_len"]}-day average volume</h2>'
+            f"<td>{sp._zv(r.get('zone_view'), r.get('zone_src'))}</td>{_fund_cell(r['symbol'])}{_deliv_cell(r)}</tr>"
+            for i, r in enumerate(shown, 1)) or '<tr><td colspan="13">No stock reached the daily spurt today.</td></tr>'
+        return (head + _strong_html(rows) + _live_html() + _touch_html() + f'<h2>Daily Volume Spurt &mdash; today\'s volume vs the {meta["avg_len"]}-day average volume</h2>'
                 f'<div class="m">Scan of {meta["date"]}: {meta["run"]} (took {meta["took_s"]}s) &middot; {meta["liquid"]} liquid NSE stocks scanned '
                 f'(price &ge; {sp.MIN_PRICE:.0f}, traded &ge; Rs {MIN_TURNOVER / 1e7:g} crore, thin spreads left out), {meta["listed"]} at {meta["min_mult"]:g}x or more '
                 f'&middot; runs once a day after 16:45 IST &middot; phone alert at {meta["alert_mult"]:g}x or more when the price is AT a daily zone &middot; {_LEGEND} &middot; '
@@ -1047,7 +1048,7 @@ def page_html():
                 f'<a href="/spurt10">10-min volume spurt</a> &middot; <a href="/scanner">Scanner</a></div>'
                 '<div class="m">Fundamentals = the six checks of the <a href="/fundamentals">/fundamentals</a> page (EPS, debt, reserve, net profit, promoter holding, operating cash flow), read in the background after the scan and kept 7 days; "reading..." or "-" = not read yet. Click a grade for the details.</div>'
                 '<div class="w"><table class="sp"><tr><th>#</th><th>Symbol</th><th>Price</th><th>Day %</th><th>Day candle</th><th>Day volume</th>'
-                f'<th>{meta["avg_len"]}-day avg vol</th><th>Multiple</th><th>Support zone (daily)</th><th>Resistance zone (daily)</th><th>Zone view</th><th>Fundamentals</th></tr>{body}</table></div>'
+                f'<th>{meta["avg_len"]}-day avg vol</th><th>Multiple</th><th>Support zone (daily)</th><th>Resistance zone (daily)</th><th>Zone view</th><th>Fundamentals</th><th>Delivery %</th></tr>{body}</table></div>'
                 + sp._SORT_JS + "</body></html>")
     except Exception as e:
         log.warning(f"Spurt daily page failed: {e}")
@@ -1168,6 +1169,171 @@ def _fund_cell(sym):
         return '<td>-</td>'
 
 
+
+# ---------------------------------------------------------------- DELIVERY % (18 Dec 2026, named by Khagen: "real buy percentage" = delivery percentage)
+# Delivery % = delivered quantity / total traded quantity of the day, from NSE's daily file sec_bhavdata_full_DDMMYYYY.csv (public, no login). NSE publishes it after the close
+# (usually 18:00-19:30 IST), so it can NOT be live. The page shows it for the stocks of the last saved scan once the file is out. Display only: no alert, no filter, no order.
+# High delivery % on a volume spurt = real buyers who take the shares home; low % = mostly intraday trading in and out.
+import csv as _csv
+import io as _io
+import requests as _rq
+DELIV_ON = os.environ.get("SPURT_DAILY_DELIV", "true").strip().lower() == "true"
+DELIV_FROM_MIN = 18 * 60 + 30
+DELIV_UNTIL_MIN = 23 * 60
+DELIV_PATH = os.path.join(RESULTS_DIR, "deliv_pct.json")
+_DELIV_URLS = ("https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_%s.csv",
+               "https://archives.nseindia.com/products/content/sec_bhavdata_full_%s.csv")
+_deliv = {"msg": "", "tried": 0.0}
+
+
+def _deliv_load():
+    try:
+        with open(DELIV_PATH) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _deliv_fetch(date_obj):
+    """Returns {SYMBOL: delivery %} for the date from NSE's file, or None when it is not out yet / not reachable."""
+    ds = date_obj.strftime("%d%m%Y")
+    hdr = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36", "Accept": "text/csv,*/*", "Referer": "https://www.nseindia.com/"}
+    for u in _DELIV_URLS:
+        try:
+            r = _rq.get(u % ds, headers=hdr, timeout=40)
+            if r.status_code != 200 or len(r.content) < 5000:
+                _deliv["msg"] = "NSE file answered HTTP %s" % r.status_code
+                continue
+            out = {}
+            for row in _csv.DictReader(_io.StringIO(r.text)):
+                row = {(k or "").strip().upper(): (v or "").strip() for k, v in row.items()}
+                if row.get("SERIES") != "EQ":
+                    continue
+                try:
+                    out[row["SYMBOL"]] = round(float(row["DELIV_PER"]), 2)
+                except Exception:
+                    pass
+            if len(out) > 500:
+                return out
+            _deliv["msg"] = "NSE file had too few rows"
+        except Exception as e:
+            _deliv["msg"] = "NSE file not reachable: %s" % str(e)[:80]
+    return None
+
+
+def _deliv_apply(today_s, mp):
+    """Writes the delivery % into the saved scan (JSON + CSV) of that date."""
+    try:
+        with open(JSON_PATH) as f:
+            d = json.load(f)
+        if d["meta"].get("date") != today_s:
+            return False
+        for r in d["rows"]:
+            r["deliv_pct"] = mp.get(str(r["symbol"]).upper())
+        with open(JSON_PATH + ".tmp", "w") as f:
+            json.dump(d, f)
+        os.replace(JSON_PATH + ".tmp", JSON_PATH)
+        flat = [{k: v for k, v in r.items() if k != "ohlc"} for r in d["rows"]]
+        pd.DataFrame(flat).to_csv(CSV_PATH + ".tmp", index=False)
+        os.replace(CSV_PATH + ".tmp", CSV_PATH)
+        return True
+    except Exception as e:
+        log.warning(f"Spurt daily delivery apply failed: {e}")
+        return False
+
+
+def _deliv_cycle(now):
+    today_s = now.strftime("%Y-%m-%d")
+    if now.weekday() >= 5 or not DELIV_ON:
+        return
+    m = now.hour * 60 + now.minute
+    if m < DELIV_FROM_MIN or m >= DELIV_UNTIL_MIN:
+        return
+    if not _have_today(today_s):
+        return                                                 # today's scan is not saved yet
+    dd = _deliv_load()
+    if dd.get("date") == today_s and dd.get("done"):
+        return
+    if time.time() - _deliv["tried"] < 590:
+        return
+    _deliv["tried"] = time.time()
+    mp = _deliv_fetch(now.date())
+    if mp is None:
+        log.info("Spurt daily delivery %%: NSE file not available yet (%s) - will try again" % _deliv["msg"])
+        return
+    ok = _deliv_apply(today_s, mp)
+    try:
+        with open(DELIV_PATH + ".tmp", "w") as f:
+            json.dump({"date": today_s, "done": bool(ok), "n": len(mp)}, f)
+        os.replace(DELIV_PATH + ".tmp", DELIV_PATH)
+    except Exception:
+        pass
+    log.info("Spurt daily delivery %%: filled from NSE file (%d stocks, applied=%s)" % (len(mp), ok))
+    if ok:
+        try:                                                   # ADDED 18 Dec: the STRONG stocks go to the retracement list (page /spurt_retrace)
+            import spurt_retrace
+            spurt_retrace.add_today(today_s)
+        except Exception as e:
+            log.warning(f"Spurt retrace add failed: {e}")
+
+
+def deliv_loop():
+    time.sleep(120)
+    while True:
+        try:
+            _deliv_cycle(datetime.now(IST))
+        except Exception as e:
+            log.warning(f"Spurt daily delivery loop error: {e}")
+        time.sleep(120)
+
+
+def _deliv_cell(r):
+    v = r.get("deliv_pct")
+    if v is None:
+        return '<td style="color:#888">%s</td>' % ("-" if _deliv_load().get("done") else "after 18:30")
+    col = "#0a7d33" if v >= 50 else "#c77700" if v < 30 else "#333"
+    return '<td style="color:%s"><b>%.1f%%</b></td>' % (col, v)
+
+
+
+# ---------------------------------------------------------------- STRONG TABLE (18 Dec 2026, named by Khagen): volume 10x+ , delivery % above 50, close within the top 25% of the day's range
+STRONG_MIN_MULT = 10.0
+STRONG_MIN_DELIV = 50.0
+STRONG_CLOSE_TOP_PCT = 25.0
+
+
+def _close_from_top_pct(r):
+    """How far below the day's high the close is, as % of the day's high-low range (0 = closed at the high). None when not known."""
+    try:
+        o, h, l, c = (float(x) for x in r.get("ohlc"))
+        return None if h <= l else round((h - c) / (h - l) * 100.0, 1)
+    except Exception:
+        return None
+
+
+def _is_strong(r):
+    d, t = r.get("deliv_pct"), _close_from_top_pct(r)
+    return d is not None and t is not None and r.get("multiple", 0) >= STRONG_MIN_MULT and d > STRONG_MIN_DELIV and t <= STRONG_CLOSE_TOP_PCT
+
+
+def _strong_html(rows):
+    try:
+        hit = [r for r in rows if _is_strong(r)]
+        have = any(r.get("deliv_pct") is not None for r in rows)
+        head = ('<h2>STRONG &mdash; volume %gx or more, delivery above %g%%, closed within the top %g%% of the day\'s range</h2>' % (STRONG_MIN_MULT, STRONG_MIN_DELIV, STRONG_CLOSE_TOP_PCT))
+        if not have:
+            return head + '<p class="m">Delivery % comes from NSE after about 18:30 - this table fills itself then.</p>'
+        if not hit:
+            return head + '<p class="m">No stock passes all three today.</p>'
+        body = "".join('<tr><td>%d</td><td>%s</td><td>%.2f</td><td>%+.2f%%</td><td><b>%.2fx</b></td><td style="color:#0a7d33"><b>%.1f%%</b></td><td>%.1f%%</td></tr>'
+                       % (i, sp._tvl(r["symbol"]), r["price"], r.get("day_chg_pct") or 0.0, r["multiple"], r["deliv_pct"], _close_from_top_pct(r)) for i, r in enumerate(hit, 1))
+        return (head + '<table class="sp"><tr><th>#</th><th>Symbol</th><th>Price</th><th>Day %</th><th>Multiple</th><th>Delivery %</th><th>Closed below high (% of range)</th></tr>' + body + '</table>')
+    except Exception as e:
+        log.warning(f"Spurt daily strong table failed: {e}")
+        return ""
+
+
 # ---------------------------------------------------------------- loop
 def _have_today(today_s):
     try:
@@ -1181,7 +1347,13 @@ def loop():
     log.info("Spurt daily autorun started - once a day after 16:45 IST (Mon-Fri); catch-up 15 min after a restart if today's scan is missing.")
     import threading
     threading.Thread(target=touch_loop, daemon=True, name="spurt-daily-touch").start()
-    threading.Thread(target=live_loop, daemon=True, name="spurt-daily-live").start()      # ADDED 18 Dec: live list during market hours
+    threading.Thread(target=live_loop, daemon=True, name="spurt-daily-live").start()
+    threading.Thread(target=deliv_loop, daemon=True, name="spurt-daily-deliv").start()
+    try:
+        import spurt_retrace
+        threading.Thread(target=spurt_retrace.loop, daemon=True, name="spurt-retrace").start()      # ADDED 18 Dec: evening check of the retracement list
+    except Exception as e:
+        log.warning(f"Spurt retrace not started: {e}")      # ADDED 18 Dec: delivery % from the NSE file after ~18:30      # ADDED 18 Dec: live list during market hours
     threading.Thread(target=_fund_start_saved, daemon=True, name="spurt-daily-fund-saved").start()      # ADDED 17 Dec: fill the missing fundamentals of the last saved scan      # ADDED: live resistance-touch watch
     time.sleep(900)                                       # stay out of the way of the start-up scans
     fails = 0

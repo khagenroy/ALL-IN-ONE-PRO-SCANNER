@@ -1,3 +1,4 @@
+# VERSION: 18 Dec 2026 = home page: /spurt_retrace added to the 'Spurt scanners' tile. Nothing else changed.
 # -*- coding: utf-8 -*-
 # VERSION: auth_gate v+csv18 (14 Dec 2026) = v+csv17 + the dark Alerts page always wins on /alerts: after a restart (14 Dec 11:06 memory restart) the old Alert register page of spurt10_live could register the same address first and show instead. Nothing else changed.
 # (older) VERSION: auth_gate v+csv17 (13 Dec 2026) = v+csv16 + starts box_watch.py (BOX WATCH, record only, page /box_watch) and weekly_csv.py (one weekly ZIP of every CSV page, page /weekly_csv) and lists both in the Combo / First volume tile. Nothing else changed.
@@ -701,7 +702,7 @@ def add_menu(app):
         return
     app.config["AG_RESTRICT"] = True
     GROUPS = [
-        ("Spurt scanners", ["/spurt10", "/spurt10_history", "/zone_touch", "/spurt_daily", "/spurt_daily_follow", "/daily_rej", "/daily_zone", "/daily_weak", "/spurt_flush", "/spurt_red", "/spurt_buy", "/spurt_sweep", "/spurt_sell", "/spurt_paper", "/spurtpb", "/volspurt", "/spz"]),
+        ("Spurt scanners", ["/spurt10", "/spurt10_history", "/zone_touch", "/spurt_daily", "/spurt_retrace", "/spurt_daily_follow", "/daily_rej", "/daily_zone", "/daily_weak", "/spurt_flush", "/spurt_red", "/spurt_buy", "/spurt_sweep", "/spurt_sell", "/spurt_paper", "/spurtpb", "/volspurt", "/spz"]),
         ("Spurt10 sections", ["/spurt10_main", "/spurt10_all_in_one_pro_signals", "/spurt10_all_in_one_pro_signals_daily", "/spurt10_early", "/spurt10_ob", "/spurt10_wick", "/spurt10_rejres", "/spurt10_rejsup", "/spurt10_engbull", "/spurt10_engbear", "/spurt10_room", "/spurt10_roomdown", "/spurt10_zsell", "/spurt10_upper", "/spurt10_gap", "/spurt10_orb", "/spurt10_watch", "/spurt10_news", "/spurt10_thin", "/depth"]),
         ("SMA / Trend", ["/sma200", "/sma200now", "/trendnow"]),
         ("Daily scan / Swing / Plan", ["/swing_combo", "/fundamentals", "/order_wins", "/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
