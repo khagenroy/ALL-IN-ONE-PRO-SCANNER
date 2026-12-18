@@ -1,9 +1,9 @@
-# VERSION: spurts_retrace_daily v2 (18 Dec 2026, title "Spurts Retracement Daily") = v1 without the 30-day limit: a stock is DROPPED as soon as a daily CLOSE is below the 50% level of the spurt-day candle (half way between its low and high); the daily candles (spurt day first) are shown as a strip like /spurt10. v1: - NEW page /spurts_retrace_daily (named by Khagen): the stocks of the STRONG table of /spurt_daily (volume 10x+, delivery > 50%, close in the top 25% of the day) are saved,
+# VERSION: spurts_retrace_daily v3 (18 Dec 2026) = v2 but the list now takes EVERY stock with spurt volume 10x or more from /spurt_daily (no delivery % or close-near-top condition) and saves it straight after the daily scan. v2 (18 Dec 2026, title "Spurts Retracement Daily") = v1 without the 30-day limit: a stock is DROPPED as soon as a daily CLOSE is below the 50% level of the spurt-day candle (half way between its low and high); the daily candles (spurt day first) are shown as a strip like /spurt10. v1: - NEW page /spurts_retrace_daily (named by Khagen): the stocks of the STRONG table of /spurt_daily (volume 10x+, delivery > 50%, close in the top 25% of the day) are saved,
 # and every evening their DAILY high is checked: did the price cross the HIGH OF THE SPURT DAY yet? Display + CSV only. No alert, no order.
 """
 SPURT RETRACEMENT LIST  (page: /spurts_retrace_daily   csv: /spurts_retrace_daily.csv)
 
-  * Every evening, once the delivery % is filled on /spurt_daily (about 19:00), the stocks of its STRONG table are saved here with the HIGH of the spurt day.
+  * Every evening right after the daily scan, the 10x stocks of /spurt_daily are saved here with the HIGH of the spurt day.
   * Every trading evening after that (19:40 IST, Mon-Fri) the daily candles of each waiting stock are read once:
         WAITING  = no day since the spurt day has traded ABOVE the spurt-day high yet (the stock is retracing / resting). Shows how far it fell (max retracement %),
                    where it is now (% below the spurt high) and how many trading days it has been waiting.
@@ -54,7 +54,7 @@ def _save(d):
 
 
 def add_today(today_s):
-    """Called by spurt_daily when the delivery % of today's scan is filled: saves today's STRONG stocks. Safe to call twice."""
+    """Called by spurt_daily when the delivery % of today's scan is filled: saves today's 10x stocks. Safe to call twice."""
     if not ON:
         return 0
     try:
@@ -66,10 +66,13 @@ def add_today(today_s):
         d = _load()
         n = 0
         for r in j["rows"]:
-            if not sd._is_strong(r):
+            if (r.get("multiple") or 0) < sd.STRONG_MIN_MULT:       # v3: only the 10x rule
                 continue
             key = "%s|%s" % (r["symbol"], today_s)
             if key in d:
+                if d[key].get("deliv_pct") is None and r.get("deliv_pct") is not None:      # delivery % arrives later in the evening
+                    d[key]["deliv_pct"] = r.get("deliv_pct")
+                    n += 1
                 continue
             hi = float(r["ohlc"][1])
             o_, l_, c_ = float(r["ohlc"][0]), float(r["ohlc"][2]), float(r["ohlc"][3])
@@ -79,7 +82,7 @@ def add_today(today_s):
             n += 1
         if n:
             _save(d)
-            log.info("Spurts retrace daily: %d new stock(s) saved from the STRONG table of %s" % (n, today_s))
+            log.info("Spurts retrace daily: %d new stock(s) saved of %s (10x or more)" % (n, today_s))
         return n
     except Exception as e:
         log.warning(f"Spurts retrace daily add failed: {e}")
@@ -181,12 +184,12 @@ def page_html():
             for r in cross) or '<tr><td colspan="10">None has crossed yet.</td></tr>'
         t3 = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s%%</td><td style='text-align:left'>%s</td></tr>" % (r["date"], sym(r), r["status"], r.get("crossed_date", ""), f(r.get("spurt_high")), f(r.get("max_retrace_pct")), strip(r)) for r in rest)
         return (head + "<h2>Spurts Retracement Daily</h2><div class='m'>Did the stock cross the HIGH of its spurt day?</div>"
-                '<div class="m">The stocks of the STRONG table of <a href="/spurt_daily" target="_blank">/spurt_daily</a> (volume %gx or more, delivery above %g%%, closed in the top %g%% of the day) are saved with the HIGH of their spurt day. '
+                '<div class="m">Every stock of <a href="/spurt_daily" target="_blank">/spurt_daily</a> with volume %gx or more is saved with the HIGH of their spurt day. '
                 'Every trading evening (about 19:40) the daily high is checked. WAITING = not crossed yet; a stock is DROPPED when a daily close is below the 50%% level of the spurt candle (half way between its low and high); no day limit &middot; <a href="/spurts_retrace_daily.csv">CSV</a></div>'
                 "<h3>Waiting &mdash; not crossed the spurt high yet (%d)</h3><table><tr><th>Spurt day</th><th>Symbol</th><th>Volume</th><th>Delivery</th><th>Spurt-day high</th><th>Last close</th><th>Trading days</th>"
                 "<th>Max retrace from high</th><th>Now below high</th><th>Daily candles (spurt day first)</th></tr>%s</table>"
                 "<h3>Crossed the spurt high (%d)</h3><table><tr><th>Spurt day</th><th>Symbol</th><th>Volume</th><th>Spurt-day high</th><th>Crossed on</th><th>Trading days</th><th>Day high</th><th>Over the high</th><th>Max retrace before</th><th>Daily candles</th></tr>%s</table>"
-                % (sd.STRONG_MIN_MULT, sd.STRONG_MIN_DELIV, sd.STRONG_CLOSE_TOP_PCT, len(wait), t1, len(cross), t2)
+                % (sd.STRONG_MIN_MULT, len(wait), t1, len(cross), t2)
                 + ("<h3>Dropped - closed below the 50%% level of the spurt candle (%d)</h3><table><tr><th>Spurt day</th><th>Symbol</th><th>Status</th><th>On</th><th>Spurt-day high</th><th>Max retrace</th><th>Daily candles</th></tr>%s</table>" % (len(rest), t3) if rest else "")
                 + "</body></html>")
     except Exception as e:
