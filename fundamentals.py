@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v10 (8 Dec 2026) = v9 + yearly revenue (Cr) kept in the record (used by order_wins.py for 'order as % of revenue'). Nothing else changed.
+# VERSION: fundamentals v14 (20 Dec 2026) = v13 but ONE RATING (Khagen: 'make it one rating system not 2 parts'): the six checks and the nine ratios are now 15 checks in the SAME points and the SAME grade (share of known checks that pass: 85%+ VERY STRONG, 70%+ STRONG, 45%+ GOOD, 25%+ WEAK, below VERY WEAK; net profit AND reserve both falling = VERY WEAK; fewer than 4 known = UNKNOWN). No separate quality grade any more.
+# (older) VERSION: fundamentals v13 (20 Dec 2026) = v12 + QUALITY RATING (named by Khagen 20 Dec 2026): nine ratios beside the six checks - ROCE, ROE, debt/equity, promoter pledge %, sales growth, profit growth, operating margin, PEG, current ratio - each a pass/fail against a limit at the top of this file, rated VERY STRONG / STRONG / GOOD / WEAK / VERY WEAK like the six checks. The six-check grade and points are NOT changed. Saved records without the ratios are read again on the next weekend pass.
+# (older) VERSION: fundamentals v12 (20 Dec 2026) = v11 + QUARTERLY AUTO-REFRESH: once the all-stocks check has finished, every Saturday/Sunday the scanner looks for stocks whose saved record is older than 100 days and reads only those again (about one weekend run per quarter, nothing to press). Nothing else changed.
+# (older) VERSION: fundamentals v11 (20 Dec 2026) = v10 + ALL-STOCKS CHECK (named by Khagen 20 Dec 2026): every NSE stock is read ONCE, slowly, in the background, ONLY on Saturday and Sunday (market off), biggest companies first; the result is saved on the disk (results/fundamentals.json) and kept 100 days (was 7), so nothing is read again until new results are out. Page /fundamentals shows the progress, filter links (grade / points) and CSV download /fundamentals.csv (fundamentals_DD-MM-YYYY.csv). No new Render variable. Nothing else changed.
+# (older) VERSION: fundamentals v10 (8 Dec 2026) = v9 + yearly revenue (Cr) kept in the record (used by order_wins.py for 'order as % of revenue'). Nothing else changed.
 # (older) VERSION: fundamentals v9 (8 Dec 2026) = v8 + RESERVE and OPERATING CASH FLOW now read from NSE half-yearly filings (last 3 half-years; cash flow turned into true half-year amounts); Yahoo yearly figures stay as the fallback; filings older than 11 months are never used.
 # (older) VERSION: fundamentals v8 (8 Dec 2026) = v7 + probe now opens the NEWEST Sep / Mar result (the ones that carry the balance sheet and cash flow) and lists the reserve / borrowings / cash-flow tags with values. Test page only.
 # (older) VERSION: fundamentals v7 (8 Dec 2026) = v6 + PROBE page /fundamentals/probe?sym=HFCL (test only: shows what NSE returns for the company's half-yearly / quarterly results and their XBRL file, so reserve and operating cash flow can be read from NSE next). Nothing else changed.
@@ -21,13 +25,10 @@ THE SIX CHECKS (each is "better or worse than the year / quarter before")       
   6. OPERATING CASH FLOW increasing                  (Yahoo, cash flow from operations)
   Also shown (as in the sheet): market cap (Cr), price, book value, PE, debt (Cr), reserve (Cr), net profit (Cr), promoter %, RESERVE / DEBT ratio. Share capital trend is shown too (Yahoo, shares issued) but is not one of the 6 points.
 
-GRADE (the way the sheet's REMARKS read; the numbers are at the top of this file, change them there)
-  6 points                         VERY STRONG
-  5 points                         STRONG
-  3 - 4 points                     GOOD
-  net profit AND reserve both falling, or 2 points or fewer     VERY WEAK
-  anything else                    WEAK
-  A check whose data could not be read counts as UNKNOWN (no point). The grade is then shown with "(x of y known)" and, when fewer than 4 checks are known, as UNKNOWN.
+GRADE (v14: ONE rating over 15 checks = the six checks above + nine ratios: ROCE, ROE, debt/equity, promoter pledge %, sales growth, profit growth, operating margin, PEG, current ratio; limits Q_* at the top)
+  grade = share of the KNOWN checks that pass:  85%+ VERY STRONG, 70%+ STRONG, 45%+ GOOD, 25%+ WEAK, below that VERY WEAK
+  net profit AND reserve both falling          VERY WEAK
+  A check whose data could not be read counts as UNKNOWN (no point, not counted). Fewer than 4 known checks = UNKNOWN.
 
 DATA IS FETCHED ONLY FOR STOCKS THAT ARE ASKED FOR (a swing signal, or the /fundamentals page) and kept 7 days on the disk (results/fundamentals.json): fundamentals change once a quarter, so this is a
 few calls a day, not 500. Yahoo and NSE are free, unofficial sources: a field they do not give is shown as "-" and counted as unknown, never guessed. The page shows, per field, where it came from.
@@ -44,12 +45,26 @@ import pandas as pd
 
 log = logging.getLogger("fundamentals")
 
-TTL_DAYS = 7
+TTL_DAYS = 100                     # v11: fundamentals change once a quarter (was 7 days)
+# v13 quality limits (change here): a ratio passes when it is on the right side of its limit
+Q_ROCE_MIN = 15.0                  # return on capital employed %, at least
+Q_ROE_MIN = 15.0                   # return on equity %, at least
+Q_DE_MAX = 1.0                     # debt / equity, at most
+Q_PLEDGE_MAX = 10.0                # promoter pledged % of promoter shares, at most
+Q_SALES_G_MIN = 10.0               # sales growth %, at least
+Q_PROFIT_G_MIN = 10.0              # profit growth %, at least
+Q_OPM_MIN = 10.0                   # operating profit margin %, at least
+Q_PEG_MAX = 1.5                    # PEG ratio, above 0 and at most
+Q_CR_MIN = 1.2                     # current ratio, at least
+ALL_PAUSE_SEC = 4.0                # v11: wait between two stocks of the all-stocks check (Yahoo and NSE block fast calls)
+ALL_BACKOFF_SEC = 90.0             # v11: wait when a stock came back with nothing (rate limited), then it is tried again at the end
+ALL_RUN_DAYS = (5, 6)              # v11: the all-stocks check runs ONLY on Saturday (5) and Sunday (6)
 FLAT_PCT = 0.5                     # a change smaller than this % counts as SAME (no point)
 PROMOTER_SAME_PP = 0.05            # promoter holding change smaller than this many percentage points = SAME
 MIN_KNOWN = 4                      # fewer known checks than this = grade UNKNOWN
 RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 PATH = os.path.join(RESULTS_DIR, "fundamentals.json")
+STATE_PATH = os.path.join(RESULTS_DIR, "fundamentals_all_state.json")
 _lock = threading.RLock()
 _fetching = set()
 
@@ -157,6 +172,9 @@ def _cr(v):
 
 
 # ------------------------------------------------------------------ the data
+_PLEDGE_SEEN = {}                  # v13: pledge % when NSE's shareholding rows carry it (not all do; then the ratio stays unknown)
+
+
 def _promoter_nse(sym):
     """(list of promoter % newest first (up to 3), note) from the NSE shareholding pattern. None values when NSE does not answer."""
     try:
@@ -180,6 +198,13 @@ def _promoter_nse(sym):
             except Exception:
                 continue
             rows.append((t, p))
+            _pl = None
+            for _k in ("pledged", "pledge", "encumbered", "pledgedPercent", "pr_pledged_pct"):
+                if x.get(_k) is not None:
+                    _pl = _num(x.get(_k))
+                    break
+            if _pl is not None:
+                _PLEDGE_SEEN[sym] = _pl
         rows.sort(reverse=True)
         if rows:
             top = rows[:3]
@@ -329,6 +354,7 @@ def fetch(sym):
     except Exception as e:
         rec["src"]["yahoo"] = "yfinance missing: %s" % str(e)[:80]
     info = {}
+    inc = bal = None
     if t is not None:
         try:
             info = t.info or {}
@@ -421,6 +447,7 @@ def fetch(sym):
         if hy.get("ocf_t") is not None and hy.get("ocf_n", 0) >= 3:
             rec["ocf"], rec["ocf_t"], rec["basis"]["ocf"] = hy["ocf"], hy["ocf_t"], "3 half-yrs"
     pv, note = _promoter_nse(sym)
+    rec["pledge"] = _PLEDGE_SEEN.pop(sym, None)
     rec["src"]["promoter"] = note
     rec["prom"] = pv[0] if pv else None
     rec["prom_t"] = _series_trend(pv, lambda new, old: None if new is None or old is None else ("SAME" if abs(new - old) < PROMOTER_SAME_PP else ("UP" if new > old else "DOWN")))
@@ -428,7 +455,60 @@ def fetch(sym):
     if rec.get("prom") is None and info.get("heldPercentInsiders") is not None:           # fallback: today's insider % (no trend)
         rec["prom"] = round(float(info["heldPercentInsiders"]) * 100.0, 2)
         rec["src"]["promoter"] = (note + "; today's insider % from Yahoo (no trend)")
+    quality(rec, info, inc, bal)
     grade(rec)
+    return rec
+
+
+def _pct(v):
+    x = _num(v)
+    return round(x * 100.0, 2) if x is not None else None
+
+
+def quality(rec, info, inc, bal):
+    """v13: adds the nine quality ratios and q_points / q_known / q_grade to rec. A ratio the sources do not give is unknown (no point, not counted)."""
+    info = info or {}
+    try:
+        ebit, _e1 = _row(inc, ["EBIT", "Operating Income"])
+        rev, rev0 = _row(inc, ["Total Revenue", "Operating Revenue"])
+        npl, np0 = _row(inc, ["Net Income", "Net Income Common Stockholders"])
+        ta, _t1 = _row(bal, ["Total Assets"])
+        cl, _c1 = _row(bal, ["Current Liabilities", "Total Current Liabilities"])
+        eq, _q1 = _row(bal, ["Stockholders Equity", "Common Stock Equity"])
+        roce = round(ebit / (ta - cl) * 100.0, 2) if (ebit is not None and ta is not None and cl is not None and ta - cl > 0) else None
+        roe = _pct(info.get("returnOnEquity"))
+        de = _num(info.get("debtToEquity"))
+        de = round(de / 100.0, 2) if de is not None else None
+        if de is None and rec.get("debt") is not None and eq is not None and eq > 0:
+            de = round(rec["debt"] / _cr(eq), 2)
+        sg = _pct(info.get("revenueGrowth"))
+        if sg is None and rev is not None and rev0:
+            sg = round((rev - rev0) / abs(rev0) * 100.0, 2)
+        pg = _pct(info.get("earningsGrowth"))
+        if pg is None and npl is not None and np0:
+            pg = round((npl - np0) / abs(np0) * 100.0, 2)
+        opm = _pct(info.get("operatingMargins"))
+        if opm is None and ebit is not None and rev:
+            opm = round(ebit / rev * 100.0, 2)
+        peg = _num(info.get("trailingPegRatio") if info.get("trailingPegRatio") is not None else info.get("pegRatio"))
+        cr = _num(info.get("currentRatio"))
+        rec.update(roce=roce, roe=roe, de=de, sg=sg, pg=pg, opm=opm, peg=peg, cr=cr)
+    except Exception as e:
+        rec.setdefault("src", {})["quality"] = "failed: %s" % str(e)[:80]
+    tests = [("roce", lambda v: v >= Q_ROCE_MIN), ("roe", lambda v: v >= Q_ROE_MIN), ("de", lambda v: v <= Q_DE_MAX), ("pledge", lambda v: v <= Q_PLEDGE_MAX),
+             ("sg", lambda v: v >= Q_SALES_G_MIN), ("pg", lambda v: v >= Q_PROFIT_G_MIN), ("opm", lambda v: v >= Q_OPM_MIN), ("peg", lambda v: 0 < v <= Q_PEG_MAX), ("cr", lambda v: v >= Q_CR_MIN)]
+    known = pts = 0
+    flags = {}
+    for k, fn in tests:
+        v = _num(rec.get(k))
+        if v is None:
+            flags[k] = None
+            continue
+        known += 1
+        ok = bool(fn(v))
+        flags[k] = ok
+        pts += 1 if ok else 0
+    rec["q_points"], rec["q_known"], rec["q_flags"] = pts, known, flags
     return rec
 
 
@@ -438,23 +518,18 @@ def grade(rec):
     rec["r2d"] = round(res / d, 2) if (d not in (None, 0) and res is not None) else None
     checks = [rec.get("eps_t") == "UP", rec.get("debt_t") == "DOWN", rec.get("res_t") == "UP", rec.get("np_t") == "UP", rec.get("prom_t") == "UP", rec.get("ocf_t") == "UP"]
     keys = ["eps_t", "debt_t", "res_t", "np_t", "prom_t", "ocf_t"]
-    known = sum(1 for k in keys if rec.get(k) is not None)
-    pts = sum(1 for c in checks if c)
-    rec["points"], rec["known"] = pts, known
+    k6 = sum(1 for k in keys if rec.get(k) is not None)
+    p6 = sum(1 for c in checks if c)
+    kq, pq = rec.get("q_known") or 0, rec.get("q_points") or 0                    # v14: the nine ratios count in the SAME rating (one rating, 15 checks)
+    known, pts = k6 + kq, p6 + pq
+    rec["p6"], rec["k6"], rec["points"], rec["known"] = p6, k6, pts, known
     if known < MIN_KNOWN:
         g = "UNKNOWN"
     elif rec.get("np_t") == "DOWN" and rec.get("res_t") == "DOWN":
         g = "VERY WEAK"
-    elif pts >= 6:
-        g = "VERY STRONG"
-    elif pts == 5:
-        g = "STRONG"
-    elif pts >= 3:
-        g = "GOOD"
-    elif pts <= 2:
-        g = "VERY WEAK"
     else:
-        g = "WEAK"
+        f = pts / float(known)
+        g = "VERY STRONG" if f >= 0.85 else ("STRONG" if f >= 0.70 else ("GOOD" if f >= 0.45 else ("WEAK" if f >= 0.25 else "VERY WEAK")))
     rec["grade"] = g
     return rec
 
@@ -491,7 +566,7 @@ def get(sym, max_wait=None, refresh=False):
         with _lock:
             d = _load()
             r = d.get(sym)
-            if r and not refresh and time.time() - r.get("t", 0) < TTL_DAYS * 86400 and r.get("known", 0) >= 1 and r.get("basis"):                       # older saved records (yearly rule) have no basis: read again
+            if r and not refresh and time.time() - r.get("t", 0) < TTL_DAYS * 86400 and r.get("known", 0) >= 1 and r.get("basis") and r.get("q_known") is not None:                       # older saved records (yearly rule) have no basis: read again
                 return r
         rec = fetch(sym)
         with _lock:
@@ -512,6 +587,175 @@ def tag(sym):
     if r.get("grade") == "UNKNOWN":
         return "fundamentals unknown"
     return "%s %d/%d" % (r["grade"], r["points"], r["known"])
+
+
+
+# ------------------------------------------------------------------ v11: ALL-STOCKS CHECK (weekend, once)
+_all = {"running": False, "msg": "not started", "done": 0, "total": 0, "failed": 0}
+
+
+def _ist():
+    return datetime.utcnow() + timedelta(hours=5, minutes=30)
+
+
+def _state_load():
+    try:
+        with open(STATE_PATH) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _state_save(d):
+    try:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+        with open(STATE_PATH + ".tmp", "w") as f:
+            json.dump(d, f)
+        os.replace(STATE_PATH + ".tmp", STATE_PATH)
+    except Exception as e:
+        log.warning("fundamentals all: state not saved (%s)", e)
+
+
+def _universe():
+    """Every NSE stock, biggest companies first (market_cap_universe.csv), then the rest of Dhan's NSE equity list."""
+    first, seen = [], set()
+    try:
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "market_cap_universe.csv")
+        u = pd.read_csv(p, encoding="utf-8-sig")
+        for s_ in u["SYMBOL"].astype(str).str.strip().str.upper():
+            if s_ and s_ not in seen:
+                seen.add(s_)
+                first.append(s_)
+    except Exception as e:
+        log.warning("fundamentals all: market cap list not read (%s)", e)
+    rest = []
+    try:
+        import scrip_master
+        for s_ in scrip_master.get_all_nse_equity_symbols():
+            s_ = str(s_).strip().upper()
+            if s_ and s_ not in seen:
+                seen.add(s_)
+                rest.append(s_)
+    except Exception as e:
+        log.warning("fundamentals all: NSE list not read (%s)", e)
+    return first + rest
+
+
+def _fresh(r):
+    return bool(r) and time.time() - r.get("t", 0) < TTL_DAYS * 86400 and r.get("known", 0) >= 1 and r.get("basis") and r.get("q_known") is not None
+
+
+def _all_worker():
+    """Reads every stock that has no fresh record. Pauses outside Saturday/Sunday and carries on the next weekend day; saves every 10 stocks."""
+    if _all["running"]:
+        return
+    _all["running"] = True
+    try:
+        st = _state_load()
+        syms = _universe()
+        if not syms:
+            _all["msg"] = "no stock list available"
+            return
+        _all["total"] = len(syms)
+        st.update(total=len(syms), started=st.get("started") or _ist().strftime("%d-%m-%Y %H:%M"))
+        _state_save(st)
+        data = _load()
+        pend = {}                                                                   # read but not yet written to the disk
+        retry = []
+        def _have(x):
+            return pend.get(x) or data.get(x)
+        def _flush():
+            nonlocal data
+            with _lock:
+                d = _load()
+                d.update(pend)
+                _save(d)
+                data = d
+                pend.clear()
+        for rnd in (1, 2):
+            todo = [s_ for s_ in (syms if rnd == 1 else retry) if not _fresh(_have(s_))]
+            if rnd == 2:
+                retry = []
+            for i, s_ in enumerate(todo):
+                while _ist().weekday() not in ALL_RUN_DAYS:                       # market days: wait (weekend only)
+                    _flush() if pend else None
+                    _all["msg"] = "waiting for Saturday/Sunday (market off) - %d of %d saved" % (len(data), len(syms))
+                    time.sleep(1800)
+                _all["msg"] = "reading %s (%d of %d)" % (s_, i + 1, len(todo))
+                rec = fetch(s_)
+                got = rec.get("known", 0) >= 1 or rec.get("price") is not None
+                if rnd == 1 and not got:
+                    retry.append(s_)
+                    time.sleep(ALL_BACKOFF_SEC)
+                    continue
+                pend[s_] = rec
+                if len(pend) >= 10:
+                    _flush()
+                _all["done"] = len(data) + len(pend)
+                time.sleep(ALL_PAUSE_SEC)
+        _flush()
+        done = sum(1 for x in syms if x in data)
+        _all["done"], _all["failed"] = done, len(syms) - done
+        st.update(finished=_ist().strftime("%d-%m-%Y %H:%M"), done=done, failed=len(syms) - done)
+        _state_save(st)
+        _all["msg"] = "finished %s - %d stocks read, %d with nothing from the sources" % (st["finished"], done, len(syms) - done)
+        log.info("fundamentals all: %s", _all["msg"])
+    except Exception as e:
+        _all["msg"] = "stopped: %s" % str(e)[:100]
+        log.warning("fundamentals all: %s", e)
+    finally:
+        _all["running"] = False
+
+
+def _all_start(force=False):
+    """Starts the worker once when the check has not finished yet (or when force). Never raises."""
+    try:
+        if _all["running"]:
+            return
+        st = _state_load()
+        if st.get("finished") and not force:
+            _all["msg"] = "finished %s" % st["finished"]
+            _all["done"], _all["total"] = st.get("done", 0), st.get("total", 0)
+            stale = sum(1 for r in _load().values() if not _fresh(r))                  # v12: records older than TTL_DAYS are read again on a weekend
+            if not (stale and _ist().weekday() in ALL_RUN_DAYS):
+                return
+            st.pop("finished", None)
+            st["started"] = _ist().strftime("%d-%m-%Y %H:%M")
+            _state_save(st)
+            _all["msg"] = "quarterly refresh: %d stocks older than %d days" % (stale, TTL_DAYS)
+        if force:
+            st.pop("finished", None)
+            _state_save(st)
+        threading.Thread(target=_all_worker, name="fundamentals_all", daemon=True).start()
+    except Exception as e:
+        log.warning("fundamentals all not started: %s", e)
+
+
+def _all_kick_loop():
+    """Every hour: if the check has not finished and it is Saturday/Sunday, make sure the worker is running (a restart or upload stops it; this brings it back)."""
+    time.sleep(120)
+    while True:
+        try:
+            if _ist().weekday() in ALL_RUN_DAYS:
+                _all_start()
+        except Exception:
+            pass
+        time.sleep(3600)
+
+
+def csv_text():
+    import io
+    import csv as _csv
+    rows = sorted(_load().values(), key=lambda r: (-(r.get("points") or 0), -(r.get("mcap") or 0)))
+    o = io.StringIO()
+    w = _csv.writer(o)
+    w.writerow(["symbol", "grade", "points", "known_checks", "market_cap_cr", "price", "pe", "book_value", "promoter_pct", "debt_cr", "reserve_cr", "reserve_to_debt", "net_profit_cr", "op_cash_flow_cr",
+                "eps_trend", "debt_trend", "reserve_trend", "net_profit_trend", "promoter_trend", "ocf_trend", "six_checks_points", "six_checks_known", "ratio_points", "ratio_known", "roce_pct", "roe_pct", "debt_to_equity", "pledge_pct", "sales_growth_pct", "profit_growth_pct", "opm_pct", "peg", "current_ratio", "read_on"])
+    for r in rows:
+        w.writerow([r.get("symbol"), r.get("grade"), r.get("points"), r.get("known"), r.get("mcap"), r.get("price"), r.get("pe"), r.get("bv"), r.get("prom"), r.get("debt"), r.get("reserve"), r.get("r2d"),
+                    r.get("np"), r.get("ocf"), r.get("eps_t"), r.get("debt_t"), r.get("res_t"), r.get("np_t"), r.get("prom_t"), r.get("ocf_t"), r.get("p6"), r.get("k6"), r.get("q_points"), r.get("q_known"), r.get("roce"), r.get("roe"), r.get("de"), r.get("pledge"), r.get("sg"), r.get("pg"), r.get("opm"), r.get("peg"), r.get("cr"), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))])
+    return o.getvalue()
 
 
 # ------------------------------------------------------------------ page
@@ -539,23 +783,24 @@ def _gcol(g):
     return {"VERY STRONG": "#00e676", "STRONG": "#69f0ae", "GOOD": "#cddc39", "WEAK": "#ffb300", "VERY WEAK": "#ff5252"}.get(g, "#aaa")
 
 
-def page_html(query=None):
+def page_html(query=None, grade=None, minp=None, q=None, both=False):
     import html as _h
     try:
         css = ("<style>body{font-family:Arial,sans-serif;margin:12px;background:#0f1218;color:#e6e9ef}table{border-collapse:collapse;margin-bottom:22px}th,td{border:1px solid #2a3140;padding:6px 8px;"
                "font-size:14px;text-align:right}th{background:#1b2230}td:nth-child(1){text-align:left}.m{color:#aab;font-size:13px;margin:6px 0 12px}a{color:#6cb6ff}input,button{padding:6px 10px;font-size:14px}</style>")
         head = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fundamentals</title>' + css + "</head><body>"
         rule = ("The six checks of your sheet COMPANY_DETAILS_FOR_TRADING: EPS increasing, debt DEcreasing, reserve increasing, net profit increasing, promoter holding increasing, operating cash flow increasing. "
-                "1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. 6 = VERY STRONG, 5 = STRONG, 3-4 = GOOD, net profit and reserve both falling or 2 or fewer = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
+                "The nine ratios (ROCE, ROE, debt/equity, pledge, sales growth, profit growth, operating margin, PEG, current ratio) count in the same rating: 15 checks, 1 point each, one grade = share of known checks that pass (85%+ VERY STRONG, 70%+ STRONG, 45%+ GOOD, 25%+ WEAK). "
+                "The six checks: 1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. net profit and reserve both falling = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v10)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v14)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
                 out += "<p>Nothing could be read for %s.</p>" % _h.escape(query)
             else:
-                out += "<h3>%s &mdash; <span style='color:%s'>%s</span> (%d of %d known checks positive)</h3>" % (_h.escape(r["symbol"]), _gcol(r["grade"]), r["grade"], r["points"], r["known"])
+                out += "<h3>%s &mdash; <span style='color:%s'>%s</span> (%d of %d known checks positive - six checks %s of %s, nine ratios %s of %s)</h3>" % (_h.escape(r["symbol"]), _gcol(r["grade"]), r["grade"], r["points"], r["known"], r.get("p6", "-"), r.get("k6", "-"), r.get("q_points", "-"), r.get("q_known", "-"))
                 out += ("<table><tr><th>Check</th><th>Value</th><th>Trend</th></tr>"
                         "<tr><td>EPS</td><td>-</td><td>%s</td></tr><tr><td>Debt (Cr)</td><td>%s</td><td>%s</td></tr><tr><td>Reserve (Cr)</td><td>%s</td><td>%s</td></tr>"
                         "<tr><td>Net profit (Cr)</td><td>%s</td><td>%s</td></tr><tr><td>Promoter holding %%</td><td>%s</td><td>%s</td></tr>"
@@ -565,13 +810,41 @@ def page_html(query=None):
                            _tb(r, "sc", "sc_t", "UP")))
                 out += ("<table><tr><th>Market cap (Cr)</th><th>Price</th><th>Book value</th><th>PE</th><th>Reserve / debt</th></tr><tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr></table>"
                         % (_f(r.get("mcap"), 0), _f(r.get("price")), _f(r.get("bv")), _f(r.get("pe")), _f(r.get("r2d"))))
+                if r.get("q_known") is not None:
+                    _lim = [("roce", "ROCE %", ">= %g" % Q_ROCE_MIN), ("roe", "ROE %", ">= %g" % Q_ROE_MIN), ("de", "Debt / equity", "<= %g" % Q_DE_MAX), ("pledge", "Promoter pledge %", "<= %g" % Q_PLEDGE_MAX),
+                            ("sg", "Sales growth %", ">= %g" % Q_SALES_G_MIN), ("pg", "Profit growth %", ">= %g" % Q_PROFIT_G_MIN), ("opm", "Operating margin %", ">= %g" % Q_OPM_MIN),
+                            ("peg", "PEG ratio", "0 to %g" % Q_PEG_MAX), ("cr", "Current ratio", ">= %g" % Q_CR_MIN)]
+                    _fl = r.get("q_flags") or {}
+                    out += "<h3>The nine ratios (%s of %s known pass; they are part of the grade above)</h3><table><tr><th>Ratio</th><th>Value</th><th>Rule</th><th>Result</th></tr>" % (r.get("q_points"), r.get("q_known"))
+                    for _k, _n_, _rule in _lim:
+                        _ok = _fl.get(_k)
+                        out += "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (_n_, _f(r.get(_k)), _rule, "<span style='color:#888'>unknown</span>" if _ok is None else ("<span style='color:#69f0ae'>pass</span>" if _ok else "<span style='color:#ff5252'>fail</span>"))
+                    out += "</table>"
                 out += "<div class='m'>Sources: " + "; ".join("%s: %s" % (_h.escape(k), _h.escape(str(v))) for k, v in r["src"].items()) + "</div>"
-        allr = sorted(_load().values(), key=lambda r: (-(r.get("points") or 0), r["symbol"]))
+        _d = _load()
+        _st = _state_load()
+        _tot = _all.get("total") or _st.get("total") or 0
+        _n = len(_d)
+        _stat = _all.get("msg") if (_all.get("running") or not _st.get("finished")) else "finished %s" % _st.get("finished")
+        _day = time.strftime("%d-%m-%Y", time.gmtime(time.time() + 19800))
+        out += ("<div class='m'><b>All-stocks check (one time, Saturday and Sunday only):</b> %s. Stocks saved: %d%s. "
+                "<a href='/fundamentals.csv' target=_blank rel=noopener>Download CSV (fundamentals_%s.csv)</a></div>" % (_h.escape(str(_stat)), _n, (" of about %d" % _tot) if _tot else "", _day))
+        out += ("<div class='m'>Show: <a href='/fundamentals'>all</a> &middot; <a href='/fundamentals?grade=VERY+STRONG'>VERY STRONG</a> &middot; <a href='/fundamentals?grade=STRONG'>STRONG</a> &middot; "
+                "<a href='/fundamentals?min=12'>12 points or more</a> &middot; <a href='/fundamentals?min=10'>10 or more</a> &middot; <a href='/fundamentals?grade=UNKNOWN'>UNKNOWN</a></div>")
+        allr = sorted(_d.values(), key=lambda r: (-(r.get("points") or 0), -(r.get("mcap") or 0), r["symbol"]))
+        if grade:
+            allr = [r for r in allr if r.get("grade") == grade]
+        if minp is not None:
+            allr = [r for r in allr if (r.get("points") or 0) >= minp]
+        if q:
+            allr = [r for r in allr if r.get("q_grade") == q]
+        if both:
+            allr = [r for r in allr if (r.get("points") or 0) >= 5 and r.get("q_grade") in ("STRONG", "VERY STRONG")]
         if allr:
-            rows = "".join("<tr><td><a href='/fundamentals?sym=%s'>%s</a></td><td style='color:%s'>%s</td><td>%s / %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            rows = "".join("<tr><td><a href='/fundamentals?sym=%s' target=_blank rel=noopener>%s</a></td><td style='color:%s'>%s</td><td>%s / %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
                            % (_h.escape(r["symbol"]), _h.escape(r["symbol"]), _gcol(r.get("grade")), r.get("grade", "-"), r.get("points", 0), r.get("known", 0), _f(r.get("mcap"), 0), _f(r.get("pe")),
-                              _f(r.get("prom")), _f(r.get("r2d")), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))) for r in allr)
-            out += "<h3>Stocks checked so far</h3><table><tr><th>Stock</th><th>Grade</th><th>Points</th><th>Market cap Cr</th><th>PE</th><th>Promoter %%</th><th>Reserve/debt</th><th>Read on</th></tr>%s</table>" % rows
+                              _f(r.get("prom")), _f(r.get("r2d")), _f(r.get("roce"), 1), _f(r.get("roe"), 1), _f(r.get("de")), _f(r.get("pledge"), 1), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))) for r in allr)
+            out += "<h3>Stocks checked (%d shown)</h3>" % len(allr) + "<table><tr><th>Stock</th><th>Grade</th><th>Points</th><th>Market cap Cr</th><th>PE</th><th>Promoter %%</th><th>Reserve/debt</th><th>ROCE %%</th><th>ROE %%</th><th>Debt/equity</th><th>Pledge %%</th><th>Read on</th></tr>%s</table>" % rows
         return out + "</body></html>"
     except Exception as e:
         return "<p>Fundamentals page error: %s</p>" % _h.escape(str(e))
@@ -638,8 +911,20 @@ def probe_html(sym):
 def install(app=None):
     try:
         if app is not None and not any(r.rule == "/fundamentals" for r in app.url_map.iter_rules()):
-            from flask import request
-            app.add_url_rule("/fundamentals", "fundamentals_page", lambda: page_html((request.args.get("sym") or "").strip().upper() or None))
+            from flask import request, Response
+            def _page():
+                g = (request.args.get("grade") or "").strip().upper() or None
+                try:
+                    m = int(request.args.get("min")) if request.args.get("min") else None
+                except Exception:
+                    m = None
+                return page_html((request.args.get("sym") or "").strip().upper() or None, g, m, (request.args.get("q") or "").strip().upper() or None, bool(request.args.get("both")))
+            def _csv():
+                fn = "fundamentals_%s.csv" % time.strftime("%d-%m-%Y", time.gmtime(time.time() + 19800))
+                return Response(csv_text(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=" + fn})
+            app.add_url_rule("/fundamentals", "fundamentals_page", _page)
+            app.add_url_rule("/fundamentals.csv", "fundamentals_csv", _csv)
             app.add_url_rule("/fundamentals/probe", "fundamentals_probe", lambda: probe_html((request.args.get("sym") or "HFCL")))
+            threading.Thread(target=_all_kick_loop, name="fundamentals_all_kick", daemon=True).start()          # v11: weekend all-stocks check
     except Exception as e:
         log.warning("fundamentals install failed: %s", e)
