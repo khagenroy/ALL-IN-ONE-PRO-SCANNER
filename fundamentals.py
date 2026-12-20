@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v23 (20 Dec 2026) = v22 + the header row of the stock list is FROZEN (stays on top while you scroll the list; the list scrolls inside its own box, 80% of the screen height). The page's How-to-use box comes from page_help.py.
+# VERSION: fundamentals v24 (20 Dec 2026) = v23 + TYPED NUMBERS ONLY FILL GAPS: at every weekend re-read, a field the scanner can now read by itself (3 quarters / 3 half-years for the six checks, any value for the ratios and market data) keeps the AUTOMATIC value and the number you typed for it is dropped from the manual file (Khagen: 'if later the scanner can read it automatically, why do I need to type'). Fields still missing keep your typed number.
+# (older) VERSION: fundamentals v23 (20 Dec 2026) = v22 + the header row of the stock list is FROZEN (stays on top while you scroll the list; the list scrolls inside its own box, 80% of the screen height). The page's How-to-use box comes from page_help.py.
 # (older) VERSION: fundamentals v22 (20 Dec 2026) = v21 + DEBT counts when NOT RISING (falling or flat) and PROMOTER HOLDING counts when NOT FALLING (rising or flat) (Khagen: 'means if not raising it is a good sign ... same for promoter holding'). A series with no step in the wrong direction is 'FLAT' = 1 point for these two checks only. Applies to the automatic reads and to numbers typed on the manual page.
 # (older) VERSION: fundamentals v21 (20 Dec 2026) = v20 + the six check columns show a third mark: amber ~ when the trend is flat or up-and-down (SAME / MIXED): no point, but not going the wrong way; a red cross now means really the wrong way (debt rising, the others falling). Points and grade are NOT changed.
 # (older) VERSION: fundamentals v20 (20 Dec 2026) = v19 but the nine ratio rules are written plainly in the headers (ROCE >15, pledge <10, PEG <1.5 ...) and are now STRICT (above / below the limit, not equal) so the header tells exactly what passes. Nothing else changed.
@@ -478,7 +479,7 @@ def fetch(sym):
     if rec.get("prom") is None and info.get("heldPercentInsiders") is not None:           # fallback: today's insider % (no trend)
         rec["prom"] = round(float(info["heldPercentInsiders"]) * 100.0, 2)
         rec["src"]["promoter"] = (note + "; today's insider % from Yahoo (no trend)")
-    _apply_manual_six(rec)                                                            # v17: numbers typed by you stay on top of the automatic ones
+    _apply_manual_six(rec, True)                                                      # v17/v24: numbers typed by you fill the gaps; a value the scanner now reads by itself wins and your number is dropped
     quality(rec, info, inc, bal)
     grade(rec)
     return rec
@@ -519,7 +520,7 @@ def quality(rec, info, inc, bal):
         rec.update(roce=roce, roe=roe, de=de, sg=sg, pg=pg, opm=opm, peg=peg, cr=cr)
     except Exception as e:
         rec.setdefault("src", {})["quality"] = "failed: %s" % str(e)[:80]
-    _apply_manual_ratios(rec)
+    _apply_manual_ratios(rec, True)
     return _q_score(rec)
 
 
@@ -571,9 +572,30 @@ def _man_save(d):
         return False
 
 
-def _apply_manual_six(rec):
-    """Puts the typed series (newest first) on top of the automatic values and works the trend out with the usual rule."""
-    m = _man_load().get(str(rec.get("symbol", "")).upper())
+AUTO_GOOD = ("3 qtrs", "3 half-yrs")        # v24: when the automatic read itself has three quarters (or half-years), the typed numbers are no longer needed
+
+
+def _man_drop(sym, kind, key):
+    """v24: the scanner can read this value by itself now -> forget the number you typed (so you do not have to correct it every quarter)."""
+    try:
+        with _lock:
+            d = _man_load()
+            e = d.get(sym)
+            if not e or key not in (e.get(kind) or {}):
+                return
+            e[kind].pop(key, None)
+            if not any(e.get(k) for k in ("series", "ratios", "extra")):
+                d.pop(sym, None)
+            _man_save(d)
+    except Exception as ex:
+        log.warning("fundamentals manual: could not drop %s %s (%s)", sym, key, ex)
+
+
+def _apply_manual_six(rec, auto_first=False):
+    """Puts the typed series (newest first) on top of the automatic values and works the trend out with the usual rule.
+    auto_first=True (a fresh read from the sources): a field the scanner reads by itself with 3 quarters keeps the AUTOMATIC value and your typed number is dropped."""
+    sym = str(rec.get("symbol", "")).upper()
+    m = _man_load().get(sym)
     if not m:
         return rec
     rec.setdefault("basis", {})
@@ -582,6 +604,9 @@ def _apply_manual_six(rec):
         vals = [_num(v) for v in (m.get("series", {}).get(key) or [])]
         vals = [v for v in vals if v is not None]
         if len(vals) < 2:
+            continue
+        if auto_first and rec["basis"].get(key) in AUTO_GOOD and rec.get(tkey) is not None:
+            _man_drop(sym, "series", key)
             continue
         if key == "prom":
             rec[tkey] = _series_trend_ok(vals, "DOWN", lambda new, old: None if new is None or old is None else ("SAME" if abs(new - old) < PROMOTER_SAME_PP else ("UP" if new > old else "DOWN")))
@@ -594,18 +619,35 @@ def _apply_manual_six(rec):
         rec["basis"][key] = "manual %d" % len(vals)
     for k, _lbl in MAN_EXTRA:
         if m.get("extra", {}).get(k) is not None:
+            if auto_first and rec.get(k) is not None:
+                _man_drop(sym, "extra", k)
+                continue
             rec[k] = m["extra"][k]
+    m = _man_load().get(sym)
+    if not m or not any(m.get(k) for k in ("series", "ratios", "extra")):
+        rec["manual"] = False
+        rec["src"].pop("manual", None)
+        return rec
     rec["src"]["manual"] = "numbers typed by you on %s" % m.get("date", "-")
     rec["manual"] = True
     return rec
 
 
-def _apply_manual_ratios(rec):
-    m = _man_load().get(str(rec.get("symbol", "")).upper())
+def _apply_manual_ratios(rec, auto_first=False):
+    sym = str(rec.get("symbol", "")).upper()
+    m = _man_load().get(sym)
     if m:
         for k, _lbl in MAN_RATIOS:
             if m.get("ratios", {}).get(k) is not None:
+                if auto_first and rec.get(k) is not None:       # v24: the scanner read it by itself -> automatic value stays, typed number dropped
+                    _man_drop(sym, "ratios", k)
+                    continue
                 rec[k] = m["ratios"][k]
+    if auto_first and rec.get("manual"):                  # v24: every typed number may have been dropped just now -> take the star away
+        m = _man_load().get(sym)
+        if not m or not any(m.get(k) for k in ("series", "ratios", "extra")):
+            rec["manual"] = False
+            (rec.get("src") or {}).pop("manual", None)
     return rec
 
 
@@ -678,7 +720,7 @@ def manual_html(sym="", msg=""):
     css = ("<style>body{font-family:Arial,sans-serif;margin:12px;background:#0f1218;color:#e6e9ef}table{border-collapse:collapse;margin-bottom:18px}th,td{border:1px solid #2a3140;padding:6px 8px;font-size:14px}"
            "th{background:#1b2230}.m{color:#aab;font-size:13px;margin:6px 0 12px}a{color:#6cb6ff}input,button{padding:6px 8px;font-size:14px}input.n{width:90px}.ok{color:#69f0ae}</style>")
     out = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fundamentals - manual data</title>' + css + "</head><body>"
-    out += "<h2>Fundamentals - type the data yourself</h2><div class='m'>Type only what you want to set. <b>A blank box keeps the automatic value.</b> Quarters: latest first (3 boxes; 2 are enough). The trend uses the same rule as the automatic one. Your numbers stay on top when the weekend refresh runs. <a href='/fundamentals' target=_blank rel=noopener>back to /fundamentals</a></div>"
+    out += "<h2>Fundamentals - type the data yourself</h2><div class='m'>Type only what you want to set. <b>A blank box keeps the automatic value.</b> Quarters: latest first (3 boxes; 2 are enough). The trend uses the same rule as the automatic one. Your numbers fill only the GAPS: at the weekend refresh, a value the scanner can now read by itself (3 quarters) is used instead and your typed number is removed - so you type again only for what stays missing. <a href='/fundamentals' target=_blank rel=noopener>back to /fundamentals</a></div>"
     if msg:
         out += "<p class='ok'><b>%s</b></p>" % _h.escape(msg)
     out += "<form method=get style='margin:8px 0'><input name=sym placeholder='stock symbol' value='%s' maxlength=30> <button>Open</button></form>" % _h.escape(sym)
@@ -995,7 +1037,7 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
                 "The six checks: 1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. net profit and reserve both falling = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, read again every weekend. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v23)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v24)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
