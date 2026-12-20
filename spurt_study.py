@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: spurt_study v5 (20 Dec 2026) = v4 but the candles come from DHAN (Khagen: 'it can take from Dhan also, Dhan provides all data'): the first night reads about 2 years of daily candles of each stock from Dhan and SAVES them on the disk (results/spurt_study_candles/); every next night only the last days are asked from Dhan and added. Yahoo is only the fallback for a stock Dhan has no history for. Takes about 20-30 minutes a night instead of 3-4 hours, and does not wait for the /fundamentals read any more (that one uses Yahoo/NSE).
+# VERSION: spurt_study v6 (20 Dec 2026) = v5 + HOW GOOD IS THE WATCH LIST (Khagen: 'does the study keep the record of the watch list, what happened next, how many spurted and how many not; judge after a week or a month; weekly file'): (1) the clue table gets a 'Spurt within 5 days' column worked out from all past days (how often a spurt FOLLOWED when the clue was present, against any day); (2) every night the watch list is SAVED (results/spurt_study_watch.json) and each saved stock is followed for 5, 10 and 20 trading days: did a spurt come, best gain, worst fall, close return; (3) a SCORECARD on the page (all, last 30 days, week by week) and a CSV spurt_watch_scorecard_DD-MM-YYYY.csv (/spurt_study.csv). Study only: no order, no alert.
+# (older) VERSION: spurt_study v5 (20 Dec 2026) = v4 but the candles come from DHAN (Khagen: 'it can take from Dhan also, Dhan provides all data'): the first night reads about 2 years of daily candles of each stock from Dhan and SAVES them on the disk (results/spurt_study_candles/); every next night only the last days are asked from Dhan and added. Yahoo is only the fallback for a stock Dhan has no history for. Takes about 20-30 minutes a night instead of 3-4 hours, and does not wait for the /fundamentals read any more (that one uses Yahoo/NSE).
 # (older) VERSION: spurt_study v4 (20 Dec 2026) = v3 but EVERY NIGHT all stocks are read again (a record is fresh for 18 hours only), so the table and the watch list are from the last close every morning (Khagen: 'that is the problem, that is why I told everyday night it should run and update').
 # (older) VERSION: spurt_study v3 (20 Dec 2026) = v2 but ALL NSE stocks are studied, not only the biggest 800 (Khagen: most spurt stocks are micro and mid cap), about 3 hours a night; thin-stock filter eased to 30,000 shares a day and price Rs 10.
 # (older) VERSION: spurt_study v2 (20 Dec 2026) = v1 but it runs only at NIGHT, from 21:30 to 06:00 IST, every night (Khagen: 'let the study run after 21:30 at night, at that time there is nothing'); a stock is read again when its record is older than 6 days.
@@ -35,6 +36,8 @@ HIST_DAYS = 760                    # first read: about 2 years of daily candles
 TAIL_DAYS = 12                     # next nights: only the last days are asked and added
 DHAN_PAUSE_SEC = 0.3
 PATH = os.path.join(RESULTS_DIR, "spurt_study.json")
+WATCH_PATH = os.path.join(RESULTS_DIR, "spurt_study_watch.json")   # v6: every watch list given, and what happened next
+HORIZONS = (5, 10, 20)             # trading days after the day the stock was put on the watch list
 IST = timezone(timedelta(hours=5, minutes=30))
 _lock = threading.RLock()
 _run = {"running": False, "msg": "not started", "done": 0, "total": 0}
@@ -83,6 +86,16 @@ def _save(d):
         log.warning("spurt study not saved: %s", e)
 
 
+def _spurt_series(df):
+    """True on the first day of every spurt (day volume SPURT_MULT x the 20 days before and a close up SPURT_UP_PCT % or more; thin / cheap stocks ignored)."""
+    c, v = df["Close"], df["Volume"].astype(float)
+    avg20 = v.rolling(20).mean()
+    mult = v / avg20.shift(1)
+    chg = (c / c.shift(1) - 1) * 100.0
+    sp = (mult >= SPURT_MULT) & (chg >= SPURT_UP_PCT) & (avg20.shift(1) >= MIN_AVG_VOL) & (c >= MIN_PRICE)
+    return sp & ~sp.shift(1, fill_value=False)
+
+
 def analyse(df):
     """One stock's daily candles (columns Open High Low Close Volume, one row a day, oldest first) -> counts. Never looks at the future:
     the clues are worked out on the day BEFORE each day, with data up to that day only. Returns None when there is too little data."""
@@ -94,10 +107,7 @@ def analyse(df):
             return None
         o, h, l, c, v = df["Open"], df["High"], df["Low"], df["Close"], df["Volume"].astype(float)
         avg20 = v.rolling(20).mean()
-        mult = v / avg20.shift(1)
-        chg = (c / c.shift(1) - 1) * 100.0
-        spurt = (mult >= SPURT_MULT) & (chg >= SPURT_UP_PCT) & (avg20.shift(1) >= MIN_AVG_VOL) & (c >= MIN_PRICE)
-        spurt = spurt & ~spurt.shift(1, fill_value=False)                     # first day of a run only
+        spurt = _spurt_series(df)
         rng10 = (h.rolling(10).max() - l.rolling(10).min()) / c * 100.0
         pos = (c - l) / (h - l).replace(0, np.nan)
         sma20 = c.rolling(20).mean()
@@ -122,6 +132,14 @@ def analyse(df):
         ev_days = valid & spurt
         out = {"n": int(base_days.sum()), "c": {k: int((before[k] & base_days).sum()) for k in cl},
                "sn": int(ev_days.sum()), "sc": {k: int((before[k] & ev_days).sum()) for k in cl}}
+        fut = sum(spurt.shift(-k, fill_value=False).astype(int) for k in range(1, 6)) > 0       # a spurt comes in the next 5 days
+        ok_t = (avg20 >= MIN_AVG_VOL) & (c >= MIN_PRICE) & rng10.notna() & avg20.notna() & ~spurt
+        ok_t.iloc[:30] = False
+        ok_t.iloc[-5:] = False                                                 # the next 5 days must exist
+        out["h5n"] = int(ok_t.sum())
+        out["h5h"] = int((ok_t & fut).sum())
+        out["h5c"] = {k: int((cl[k] & ok_t).sum()) for k in cl}
+        out["h5ch"] = {k: int((cl[k] & ok_t & fut).sum()) for k in cl}
         out["last"] = str(df.index[-1])[:10]
         out["today"] = [k for k in cl if bool(cl[k].iloc[-1])]
         out["close"] = round(float(c.iloc[-1]), 2)
@@ -259,6 +277,7 @@ def _worker():
         data = _load()
         todo = [s for s in syms if not _fresh(data.get(s))]
         if not todo:
+            update_log(data)
             _run["msg"] = "finished - all %d stocks are up to date" % len(syms)
             return
         n = 0
@@ -281,7 +300,8 @@ def _worker():
                     _save(data)
         with _lock:
             _save(data)
-        _run["msg"] = "finished %s - %d stocks read" % (_ist().strftime("%d-%m-%Y %H:%M"), len(syms))
+        add = update_log(data)                                                 # v6: follow the earlier watch lists + save today's
+        _run["msg"] = "finished %s - %d stocks read, %d put on the watch list" % (_ist().strftime("%d-%m-%Y %H:%M"), len(syms), add)
     except Exception as e:
         _run["msg"] = "stopped: %s" % str(e)[:100]
         log.warning("spurt study: %s", e)
@@ -300,12 +320,145 @@ def _kick_loop():
         time.sleep(3600)
 
 
+def _wlog_load():
+    try:
+        with open(WATCH_PATH, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, list) else []
+    except Exception:
+        return []
+
+
+def _wlog_save(lst):
+    try:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+        tmp = WATCH_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(lst, f)
+        os.replace(tmp, WATCH_PATH)
+    except Exception as e:
+        log.warning("spurt study watch log not saved: %s", e)
+
+
+def update_log(data=None):
+    """v6: (1) follow the stocks given earlier: for 5 / 10 / 20 trading days after the listing day - did a spurt come, best gain, worst fall, close return; (2) add today's watch list.
+    Never raises. Returns the number of stocks added."""
+    added = 0
+    try:
+        data = _load() if data is None else data
+        lst = _wlog_load()
+        # 1. follow the open ones
+        bysym = {}
+        for e in lst:
+            if not e.get("done"):
+                bysym.setdefault(e["s"], []).append(e)
+        for sym, es in bysym.items():
+            df, _p = _saved_candles(sym)
+            if df is None or len(df) < 40:
+                continue
+            idx = [str(x)[:10] for x in df.index]
+            try:
+                sp = _spurt_series(df).values
+            except Exception:
+                continue
+            for e in es:
+                if e["d"] not in idx:
+                    continue
+                i = idx.index(e["d"])
+                c0 = float(df["Close"].iloc[i])
+                if not c0:
+                    continue
+                for hz in HORIZONS:
+                    if i + hz < len(df) and ("h%d" % hz) not in e:
+                        seg = df.iloc[i + 1:i + hz + 1]
+                        e["h%d" % hz] = {"sp": bool(sp[i + 1:i + hz + 1].any()), "best": round((float(seg["High"].max()) / c0 - 1) * 100, 2),
+                                         "worst": round((float(seg["Low"].min()) / c0 - 1) * 100, 2), "ret": round((float(seg["Close"].iloc[-1]) / c0 - 1) * 100, 2)}
+                if "h%d" % HORIZONS[-1] in e:
+                    e["done"] = True
+        # 2. add today's list
+        have = set((e["d"], e["s"]) for e in lst)
+        for sym, hit, cl_, dt in watch(data):
+            if dt and (dt, sym) not in have:
+                lst.append({"d": dt, "s": sym, "clues": hit, "close": cl_})
+                added += 1
+        cut = (_ist() - timedelta(days=500)).strftime("%Y-%m-%d")
+        lst = [e for e in lst if e["d"] >= cut]
+        _wlog_save(lst)
+    except Exception as e:
+        log.warning("spurt study watch log: %s", e)
+    return added
+
+
+def scorecard(lst=None, days=None):
+    """How the watch list did. days = only the stocks given in the last N days (None = all). Returns {horizon: dict} plus 'given'."""
+    lst = _wlog_load() if lst is None else lst
+    if days:
+        cut = (_ist() - timedelta(days=days)).strftime("%Y-%m-%d")
+        lst = [e for e in lst if e["d"] >= cut]
+    out = {"given": len(lst)}
+    for hz in HORIZONS:
+        k = "h%d" % hz
+        ev = [e[k] for e in lst if k in e]
+        n = len(ev)
+        out[hz] = dict(n=n, spurt=sum(1 for x in ev if x["sp"]), pct=(100.0 * sum(1 for x in ev if x["sp"]) / n) if n else None,
+                       best=(sum(x["best"] for x in ev) / n) if n else None, worst=(sum(x["worst"] for x in ev) / n) if n else None,
+                       ret=(sum(x["ret"] for x in ev) / n) if n else None, win=(100.0 * sum(1 for x in ev if x["ret"] > 0) / n) if n else None)
+    return out
+
+
+def weekly(lst=None):
+    """Week by week (week = Monday of the listing day): given, followed 5 days, spurt within 5 days, average 5-day close return."""
+    lst = _wlog_load() if lst is None else lst
+    wk = {}
+    for e in lst:
+        try:
+            d = datetime.strptime(e["d"], "%Y-%m-%d")
+        except Exception:
+            continue
+        mon = (d - timedelta(days=d.weekday())).strftime("%Y-%m-%d")
+        w = wk.setdefault(mon, {"given": 0, "n5": 0, "sp5": 0, "r5": 0.0, "n20": 0, "sp20": 0})
+        w["given"] += 1
+        if "h5" in e:
+            w["n5"] += 1
+            w["sp5"] += 1 if e["h5"]["sp"] else 0
+            w["r5"] += e["h5"]["ret"]
+        if "h20" in e:
+            w["n20"] += 1
+            w["sp20"] += 1 if e["h20"]["sp"] else 0
+    return sorted(wk.items(), reverse=True)
+
+
+def csv_text():
+    """v6: every stock ever put on the watch list and what happened next (one line a stock a day)."""
+    import io
+    import csv
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    head = ["list_date", "symbol", "clues", "close"]
+    for hz in HORIZONS:
+        head += ["spurt_in_%dd" % hz, "best_gain_%dd_pct" % hz, "worst_fall_%dd_pct" % hz, "close_return_%dd_pct" % hz]
+    head.append("status")
+    w.writerow(head)
+    names = {c[0]: c[1] for c in CLUES}
+    for e in sorted(_wlog_load(), key=lambda x: (x["d"], x["s"]), reverse=True):
+        row = [e["d"], e["s"], " + ".join(names.get(k, k) for k in e.get("clues", [])), e.get("close")]
+        for hz in HORIZONS:
+            x = e.get("h%d" % hz)
+            row += [("YES" if x["sp"] else "no"), x["best"], x["worst"], x["ret"]] if x else ["", "", "", ""]
+        row.append("complete" if e.get("done") else "following")
+        w.writerow(row)
+    return buf.getvalue()
+
+
 def summary(data=None):
     """Totals over all stocks: per clue, % of spurt days and % of ordinary days that had it the day before, lift."""
     data = _load() if data is None else data
     N = sum(r.get("n", 0) for r in data.values())
     SN = sum(r.get("sn", 0) for r in data.values())
     stocks = sum(1 for r in data.values() if r.get("n", 0) > 0)
+    H5N = sum(r.get("h5n", 0) for r in data.values())
+    H5H = sum(r.get("h5h", 0) for r in data.values())
+    hb = 100.0 * H5H / H5N if H5N else None                                    # any stock, any day: how often a spurt comes in the next 5 days
     rows = []
     for key, name, rule in CLUES:
         bc = sum((r.get("c") or {}).get(key, 0) for r in data.values())
@@ -321,8 +474,12 @@ def summary(data=None):
             verdict = "weak"
         else:
             verdict = "no help"
-        rows.append(dict(key=key, name=name, rule=rule, sp=sp, bp=bp, lift=lift, verdict=verdict))
-    return dict(N=N, SN=SN, stocks=stocks, rows=rows)
+        hn = sum((r.get("h5c") or {}).get(key, 0) for r in data.values())
+        hh = sum((r.get("h5ch") or {}).get(key, 0) for r in data.values())
+        hp = 100.0 * hh / hn if hn else None
+        hlift = (hp / hb) if (hp is not None and hb) else None
+        rows.append(dict(key=key, name=name, rule=rule, sp=sp, bp=bp, lift=lift, verdict=verdict, hp=hp, hlift=hlift, hn=hn))
+    return dict(N=N, SN=SN, stocks=stocks, rows=rows, hb=hb)
 
 
 def watch(data=None, summ=None):
@@ -355,13 +512,16 @@ def page_html():
     out += ("<div class='m'>Status: %s. Stocks read: %d of about %d. Past spurts found (day volume %.0fx the 20-day average and closing up %.0f%% or more): <b>%d</b>. Ordinary days compared: %d.</div>"
             % (_h.escape(str(_run.get("msg"))), sm["stocks"], _run.get("total") or STUDY_STOCKS, SPURT_MULT, SPURT_UP_PCT, sm["SN"], sm["N"]))
     out += "<div class='m'>Study only - no signal, no order. It counts, for each clue, how often it was present on the day BEFORE a past spurt, and how often on an ordinary day. <b>Lift</b> = the first divided by the second. Lift %.1f or more = USEFUL clue.</div>" % USEFUL_LIFT
-    out += "<table><tr><th>Clue</th><th>Rule</th><th>Before a spurt</th><th>Ordinary day</th><th>Lift</th><th>Verdict</th></tr>"
+    out += "<table><tr><th>Clue</th><th>Rule</th><th>Before a spurt</th><th>Ordinary day</th><th>Lift</th><th>Verdict</th><th>Spurt within 5 days after the clue</th><th>Lift</th></tr>"
     for r in sm["rows"]:
         cls = {"USEFUL": "ok", "weak": "wk", "no help": "no"}.get(r["verdict"], "")
-        out += ("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='%s'>%s</td></tr>"
+        out += ("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='%s'>%s</td><td>%s</td><td>%s</td></tr>"
                 % (_h.escape(r["name"]), _h.escape(r["rule"]), ("%.1f%%" % r["sp"]) if r["sp"] is not None else "-", ("%.1f%%" % r["bp"]) if r["bp"] is not None else "-",
-                   ("%.2fx" % r["lift"]) if r["lift"] is not None else "-", cls, _h.escape(r["verdict"])))
+                   ("%.2fx" % r["lift"]) if r["lift"] is not None else "-", cls, _h.escape(r["verdict"]),
+                   ("%.2f%% (of %d days)" % (r["hp"], r["hn"])) if r.get("hp") is not None else "-", ("%.2fx" % r["hlift"]) if r.get("hlift") is not None else "-"))
     out += "</table>"
+    if sm.get("hb") is not None:
+        out += "<div class='m'>Any stock on any day: a spurt comes within the next 5 days <b>%.2f%%</b> of the time. A clue is only worth using when its own number in the last column is clearly higher.</div>" % sm["hb"]
     out += ("<div class='m'><b>Honest limits:</b> only price and volume (daily candles from Dhan, about 2 years). Delivery %, news and results dates are not in this data. A clue with a high lift raises the chance, it is not a promise; "
             "many stocks with the clue never spurt. Use only clues marked USEFUL, and only when 'Past spurts found' is 30 or more.</div>")
     out += "<h2>Watch list - stocks showing the useful clues on the last candle</h2>"
@@ -374,8 +534,45 @@ def page_html():
             out += ("<tr><td><a href='/fundamentals?sym=%s' target=_blank rel=noopener>%s</a></td><td>%s</td><td>%s</td><td>%s</td></tr>"
                     % (_q(s, safe=""), _h.escape(s), _h.escape(", ".join(names.get(k, k) for k in hit)), cl_ if cl_ is not None else "-", _h.escape(str(dt))))
         out += "</table><div class='m'>Open the chart of a stock before you act. This list is a watch list, not a buy signal.</div>"
+    out += _score_html(_h, _q)
     out += "</body></html>"
     return out
+
+
+def _score_html(_h, _q):
+    lst = _wlog_load()
+    out = "<h2>Watch list scorecard - what happened next</h2>"
+    out += ("<div class='m'>Every night the watch list is saved and each stock is followed for 5, 10 and 20 trading days. <b>Spurt</b> = a day with volume %.0fx and a close up %.0f%% or more came after the listing day. "
+            "Download everything: <a href='/spurt_study.csv' target=_blank rel=noopener>spurt_watch_scorecard_%s.csv</a>.</div>" % (SPURT_MULT, SPURT_UP_PCT, _ist().strftime("%d-%m-%Y")))
+    if not lst:
+        return out + "<div class='m'>Nothing saved yet. The first list is saved the first night a clue is marked USEFUL; results come 5 trading days later.</div>"
+
+    def blk(title, sc):
+        o = "<div class='m'><b>%s</b> - stocks given: %d</div><table><tr><th>Followed for</th><th>Stocks followed</th><th>Spurt came</th><th>Did not</th><th>Spurt %%</th><th>Avg best gain</th><th>Avg worst fall</th><th>Avg close return</th><th>Closed higher</th></tr>" % (title, sc["given"])
+        for hz in HORIZONS:
+            r = sc[hz]
+            o += ("<tr><td>%d trading days</td><td>%d</td><td>%d</td><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+                  % (hz, r["n"], r["spurt"], r["n"] - r["spurt"], ("%.1f%%" % r["pct"]) if r["pct"] is not None else "-", ("%+.1f%%" % r["best"]) if r["best"] is not None else "-",
+                     ("%+.1f%%" % r["worst"]) if r["worst"] is not None else "-", ("%+.1f%%" % r["ret"]) if r["ret"] is not None else "-", ("%.0f%%" % r["win"]) if r["win"] is not None else "-"))
+        return o + "</table>"
+    out += blk("Last 30 days", scorecard(lst, 30)) + blk("All so far", scorecard(lst))
+    out += "<div class='m'><b>Week by week</b> (week starting Monday of the listing day)</div><table><tr><th>Week</th><th>Given</th><th>Followed 5 days</th><th>Spurt within 5 days</th><th>Avg 5-day close return</th><th>Followed 20 days</th><th>Spurt within 20 days</th></tr>"
+    for mon, w in weekly(lst)[:26]:
+        out += ("<tr><td>%s</td><td>%d</td><td>%d</td><td>%d</td><td>%s</td><td>%d</td><td>%d</td></tr>"
+                % (mon, w["given"], w["n5"], w["sp5"], ("%+.1f%%" % (w["r5"] / w["n5"])) if w["n5"] else "-", w["n20"], w["sp20"]))
+    out += "</table>"
+    out += ("<div class='m'><b>How to judge:</b> wait until at least 30 stocks have been followed for 5 days. Then compare 'Spurt %' with the random rate shown under the clue table: it should be clearly higher (about 2x or more), "
+            "and the average close return should be positive. After a month look at 'Last 30 days' and the week-by-week table: if the weeks are mostly good, the watch list helps; if one good week hides many bad ones, it does not.</div>")
+    out += "<div class='m'><b>Latest 40 stocks given</b></div><table><tr><th>Listed</th><th>Stock</th><th>Clues</th><th>Close</th><th>5 days</th><th>10 days</th><th>20 days</th></tr>"
+    names = {c[0]: c[1] for c in CLUES}
+    for e in sorted(lst, key=lambda x: (x["d"], x["s"]), reverse=True)[:40]:
+        cells = ""
+        for hz in HORIZONS:
+            x = e.get("h%d" % hz)
+            cells += "<td>%s</td>" % ("%s %+.1f%%" % ("SPURT" if x["sp"] else "no", x["ret"]) if x else "following")
+        out += ("<tr><td>%s</td><td><a href='/fundamentals?sym=%s' target=_blank rel=noopener>%s</a></td><td>%s</td><td>%s</td>%s</tr>"
+                % (_h.escape(e["d"]), _q(e["s"], safe=""), _h.escape(e["s"]), _h.escape(", ".join(names.get(k, k) for k in e.get("clues", []))), e.get("close", "-"), cells))
+    return out + "</table>"
 
 
 def install(app):
@@ -384,6 +581,11 @@ def install(app):
         if app is None or any(r.rule == "/spurt_study" for r in app.url_map.iter_rules()):
             return
         app.add_url_rule("/spurt_study", "spurt_study_page", lambda: page_html())
+
+        def _csv():
+            from flask import Response
+            return Response(csv_text(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=spurt_watch_scorecard_%s.csv" % _ist().strftime("%d-%m-%Y")})
+        app.add_url_rule("/spurt_study.csv", "spurt_study_csv", _csv)
         threading.Thread(target=_kick_loop, name="spurt_study_kick", daemon=True).start()
     except Exception as e:
         log.warning("spurt study not started: %s", e)

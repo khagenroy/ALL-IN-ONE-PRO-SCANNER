@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-# VERSION: page_help v3.4 (20 Dec 2026) = v3.3 + a 'spurt_study' button on the home page, in the Spurt scanners tile right after spurts_retrace_daily (Khagen: 'where is the study page'). Nothing else changed.
+# VERSION: page_help v3.6 (20 Dec 2026) = v3.5 + the Fundamentals column (grade + points) on MORE stock pages (Khagen: 'those pages are not linked to the rating'): the six sections of /swing_signals (/swing_signals/s/a ... /f, each with its own how-to text), every spurt10 section page, the spurt scanner pages (spurt_flush, spurt_red, spurt_buy, spurt_sweep, spurt_sell, spurtpb, volspurt, spz, zone_touch, spurt_daily_follow), combo_*, early_follow, sma3_cross, sma200 pages, scanner, gainers, best pages. Pages without a stock table, and history pages, are left alone.
+# (older) VERSION: page_help v3.5 (20 Dec 2026) = v3.4 + csv chip beside spurt_study on the home page and the study how-to text with the scorecard. Nothing else changed.
+# (older) VERSION: page_help v3.4 (20 Dec 2026) = v3.3 + a 'spurt_study' button on the home page, in the Spurt scanners tile right after spurts_retrace_daily (Khagen: 'where is the study page'). Nothing else changed.
 # (older) VERSION: page_help v3.3 (20 Dec 2026, study text: runs at night) = v3.2 + starts spurt_study.py (the 'Spurt study' page /spurt_study, upload it too) + its how-to box + Fundamentals column on that page. Nothing else changed.
 # (older) VERSION: page_help v3.2 (20 Dec 2026, red pledge warning beside the grade; symbol links with & encoded; /spurt_daily and /spurts_retrace_daily tables included) = v2 + a FUNDAMENTALS column (grade + points, link to /fundamentals) added to the stock tables of the swing / daily pages listed in FUND_PAGES (named by Khagen 20 Dec 2026: 'connect the rating to those pages'). Read-only: it only reads the saved records of /fundamentals, it never starts a data read.
 # (older) VERSION: page_help v2 (20 Dec 2026) = v1 + the box is OPEN when the page opens (click its title line to wrap / fold it)
@@ -15,16 +17,47 @@ Add to app.py (at the end, just before  auth_gate.add_menu(app) ):
     import page_help
     page_help.install(app)
 """
+import os
 import re
 from html import escape
 from urllib.parse import quote as _quote
 
 # address: (RESULT, USE, BEST)
 HELP = {
+    "/swing_signals/s/a": (
+        "Section A of the swing BUY signals: a green candle with volume 10x or more of the average of the 50 candles before it, closing above the 9, 21 and 60 SMA, coming from below. 30-minute and 60-minute candles, with the stock's Fundamentals grade.",
+        "Use it for delivery swing buys during and after the day. Entry is the close of the signal candle; the page follows every signal for 10 days with the stop cascade. Check the daily chart before you hold.",
+        "Best: a STRONG / VERY STRONG Fundamentals grade, no red pledge warning, the daily trend also up, and a stock that shows up again on the next candle. Skip VERY WEAK companies.",
+    ),
+    "/swing_signals/s/b": (
+        "Section B: the ALL IN ONE PRO BUY rules (SWEEP, OB MITIGATION, VS BUY, SPURT BUY) on 30-minute and 60-minute candles, with the SMA 9/21/60 distance rule and the Fundamentals grade.",
+        "Use it as the second list of swing setups next to section A. Each row is a candidate, not an order.",
+        "Best: a signal that also appears in section A or C on the same candle (see section E), with a good Fundamentals grade and the daily trend up.",
+    ),
+    "/swing_signals/s/c": (
+        "Section C: the stock's line against NIFTY crossed UP through its SMA 21 on this candle or the one before, on a green candle with volume 5x or more (the green arrow of the RS-NIFTY indicator).",
+        "Use it to find stocks that start to beat the index. Good for swing entries when the market is weak but the stock is strong.",
+        "Best: volume far above 5x and a STRONG Fundamentals grade, with the daily trend up. Check the chart before you buy.",
+    ),
+    "/swing_signals/s/d": (
+        "Section D: EXIT WARNING for stocks you HOLD. The stock's line against NIFTY crossed DOWN through its SMA 21 with volume 5x or more (the red arrow of the RS-NIFTY indicator).",
+        "Use it only for stocks you already hold: it warns that the stock starts to lag the index. It is not a short signal.",
+        "Best: act on it when your stock also breaks its own stop or support, and especially when its Fundamentals grade is weak or it has a red pledge warning.",
+    ),
+    "/swing_signals/s/e": (
+        "Section E: stocks that gave 2 or more different BUY signals (sections A, B, C) on the SAME candle and timeframe, listed together.",
+        "Use it as the shortlist of the strongest candidates. More signals on one candle means more agreement.",
+        "Best: 3 signals together, a STRONG / VERY STRONG Fundamentals grade, and the daily trend up. This is the first list to look at.",
+    ),
+    "/swing_signals/s/f": (
+        "Section F: stocks that NOW have a green volume spurt (5x or more) within the last 10 closed candles (5, 15, 30 or 60 minutes) and whose latest close is still near it, as the page's own rule says (list only, no alert).",
+        "Use it to see which spurt stocks are holding their gains and could be bought on a small pullback.",
+        "Best: the stock holds its gains on a quiet pullback, you can place a close stop loss, and the Fundamentals grade is STRONG. Check the chart before you buy.",
+    ),
     "/spurt_study": (
-        "A study of past 10x volume spurts: for each clue (tight box, volume building, closing near the high, near a breakout, uptrend, quiet volume) it shows how often the clue was present on the day BEFORE a spurt compared with an ordinary day (lift). Below it is a watch list of stocks showing the useful clues on the last candle.",
+        "A study of past 10x volume spurts: for each clue (tight box, volume building, closing near the high, near a breakout, uptrend, quiet volume) it shows how often the clue was present on the day BEFORE a spurt compared with an ordinary day (lift). Below it is a watch list of stocks showing the useful clues on the last candle, and a SCORECARD: every watch list is saved and each stock is followed for 5, 10 and 20 trading days (did a spurt come, best gain, worst fall, close return), last 30 days and week by week.",
         "Read the Verdict column first. Only clues marked USEFUL (lift 1.5x or more) are worth using, and only when 'Past spurts found' is 30 or more. The study reads the daily candles from Dhan by itself at night (21:30 to 06:00), so the page fills up during the first night and is refreshed EVERY night (the watch list is from the last close).",
-        "Open the chart of every stock in the watch list and wait for the real signal (spurt, STRONG BUY) before you buy: the watch list only tells you where to look. Prefer a watch-list stock with a VERY STRONG / STRONG Fundamentals grade and no red pledge warning. It is a study, not a signal.",
+        "To judge the watch list: wait until 30 or more stocks have been followed for 5 days, then compare the scorecard 'Spurt %' with the random rate under the clue table (about 2x or more is good) and look at the average close return; after a month check the week-by-week table. Download the file (csv chip on the home page, spurt_watch_scorecard_DD-MM-YYYY.csv) on Saturday / Sunday. Open the chart of every stock in the watch list and wait for the real signal (spurt, STRONG BUY) before you buy: the watch list only tells you where to look. Prefer a watch-list stock with a VERY STRONG / STRONG Fundamentals grade and no red pledge warning. It is a study, not a signal.",
     ),
     "/scanner": (
         "The live intraday signals of ALL IN ONE PRO (Section A and Section B, 10-minute / 1-hour / 4-hour candles) plus the RSI Flush list, refreshed every 10 minutes while the market is open. OI zones and the opening-range check are shown at the bottom.",
@@ -414,6 +447,34 @@ def _box(path):
 # ---------------------------------------------------------------- FUNDAMENTALS column on the swing / daily pages (v3)
 FUND_PAGES = ("/spurt_study", "/daily_scan", "/swing_signals", "/swing", "/invest", "/daily_strong", "/daily_weak", "/daily_zone", "/plan", "/plan/today",
               "/spurts_retrace_daily", "/spurt_daily", "/combo_carry", "/spurt10_all_in_one_pro_signals_daily", "/daily_rej")
+FUND_MORE = ("/spurt_daily_follow", "/spurt_flush", "/spurt_red", "/spurt_buy", "/spurt_sweep", "/spurt_sell", "/spurtpb", "/volspurt", "/spz", "/zone_touch", "/spurt10",
+             "/sma3_cross", "/sma200", "/sma200now", "/trendnow", "/combo_early", "/combo_plan", "/combo_missed", "/early_follow", "/scanner", "/gainers", "/best", "/bestnow",
+             "/orb", "/orb_watch", "/paper", "/scanner_paper")
+FUND_PREFIX = ("/swing_signals/s/", "/spurt10_")
+
+
+_RC = {"m": None, "d": {}}
+
+
+def _recs(fundamentals):
+    """v3.6: the saved fundamentals records, read again only when the file changed (many pages ask for them)."""
+    try:
+        m = os.path.getmtime(fundamentals.PATH)
+        if _RC["m"] != m:
+            _RC["d"] = fundamentals._load()
+            _RC["m"] = m
+        return _RC["d"]
+    except Exception:
+        return fundamentals._load()
+
+
+def _fund_path(path):
+    """v3.6: True for a page that should get the Fundamentals column (a page without a stock table is skipped later; history pages are left alone)."""
+    if path in FUND_PAGES or path in FUND_MORE:
+        return True
+    return path.startswith(FUND_PREFIX) and not path.endswith("history")
+
+
 _COL = {"VERY STRONG": "#18c55a", "STRONG": "#5fd37d", "GOOD": "#d9d44a", "WEAK": "#ffa733", "VERY WEAK": "#ff6b6b"}
 _TBL = re.compile(r"<table\b.*?</table>", re.I | re.S)
 _ROW = re.compile(r"<tr\b[^>]*>.*?</tr>", re.I | re.S)
@@ -494,18 +555,18 @@ def install(app):
                 if "href='/spurt_study'" not in h0:
                     m0 = re.search(r"<div class=r><a class=pg href='/spurts_retrace_daily'.*?</div>", h0, re.S)
                     if m0:
-                        h0 = h0[:m0.end()] + "<div class=r><a class=pg href='/spurt_study' target=_blank rel=noopener>spurt_study</a></div>" + h0[m0.end():]
+                        h0 = h0[:m0.end()] + "<div class=r><a class=pg href='/spurt_study' target=_blank rel=noopener>spurt_study</a><a class=ch href='/spurt_study.csv' target=_blank rel=noopener>csv</a></div>" + h0[m0.end():]
                         resp.set_data(h0)
                 return resp
-            if path not in HELP and path not in FUND_PAGES:
+            if path not in HELP and not _fund_path(path):
                 return resp
             html = resp.get_data(as_text=True)
             if "</body>" not in html.lower():
                 return resp
-            if path in FUND_PAGES:                                  # v3: grade column in the stock tables
+            if _fund_path(path):                                    # v3: grade column in the stock tables
                 try:
                     import fundamentals
-                    html = _add_fund_column(html, fundamentals._load())
+                    html = _add_fund_column(html, _recs(fundamentals))
                 except Exception:
                     pass
             if path not in HELP or "id=pg-help" in html:
