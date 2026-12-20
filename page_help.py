@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: page_help v3.2 (20 Dec 2026, red pledge warning beside the grade; symbol links with & encoded; /spurt_daily and /spurts_retrace_daily tables included) = v2 + a FUNDAMENTALS column (grade + points, link to /fundamentals) added to the stock tables of the swing / daily pages listed in FUND_PAGES (named by Khagen 20 Dec 2026: 'connect the rating to those pages'). Read-only: it only reads the saved records of /fundamentals, it never starts a data read.
+# VERSION: page_help v3.3 (20 Dec 2026, study text: runs at night) = v3.2 + starts spurt_study.py (the 'Spurt study' page /spurt_study, upload it too) + its how-to box + Fundamentals column on that page. Nothing else changed.
+# (older) VERSION: page_help v3.2 (20 Dec 2026, red pledge warning beside the grade; symbol links with & encoded; /spurt_daily and /spurts_retrace_daily tables included) = v2 + a FUNDAMENTALS column (grade + points, link to /fundamentals) added to the stock tables of the swing / daily pages listed in FUND_PAGES (named by Khagen 20 Dec 2026: 'connect the rating to those pages'). Read-only: it only reads the saved records of /fundamentals, it never starts a data read.
 # (older) VERSION: page_help v2 (20 Dec 2026) = v1 + the box is OPEN when the page opens (click its title line to wrap / fold it)
 # (older) VERSION: page_help v1 (20 Dec 2026)
 """page_help.py - a "How to use this page / how to get the best result" box on every scanner page (asked by Khagen 20 Dec 2026).
@@ -19,6 +20,11 @@ from urllib.parse import quote as _quote
 
 # address: (RESULT, USE, BEST)
 HELP = {
+    "/spurt_study": (
+        "A study of past 10x volume spurts: for each clue (tight box, volume building, closing near the high, near a breakout, uptrend, quiet volume) it shows how often the clue was present on the day BEFORE a spurt compared with an ordinary day (lift). Below it is a watch list of stocks showing the useful clues on the last candle.",
+        "Read the Verdict column first. Only clues marked USEFUL (lift 1.5x or more) are worth using, and only when 'Past spurts found' is 30 or more. The study reads the daily candles from Dhan by itself at night (21:30 to 06:00), so the page fills up during the first night and is refreshed EVERY night (the watch list is from the last close).",
+        "Open the chart of every stock in the watch list and wait for the real signal (spurt, STRONG BUY) before you buy: the watch list only tells you where to look. Prefer a watch-list stock with a VERY STRONG / STRONG Fundamentals grade and no red pledge warning. It is a study, not a signal.",
+    ),
     "/scanner": (
         "The live intraday signals of ALL IN ONE PRO (Section A and Section B, 10-minute / 1-hour / 4-hour candles) plus the RSI Flush list, refreshed every 10 minutes while the market is open. OI zones and the opening-range check are shown at the bottom.",
         "Open it after 09:30. Read the newest rows first. Check the entry, SL and targets of a row on your chart before you act. Use the CSV chip to download the signals.",
@@ -405,7 +411,7 @@ def _box(path):
 
 
 # ---------------------------------------------------------------- FUNDAMENTALS column on the swing / daily pages (v3)
-FUND_PAGES = ("/daily_scan", "/swing_signals", "/swing", "/invest", "/daily_strong", "/daily_weak", "/daily_zone", "/plan", "/plan/today",
+FUND_PAGES = ("/spurt_study", "/daily_scan", "/swing_signals", "/swing", "/invest", "/daily_strong", "/daily_weak", "/daily_zone", "/plan", "/plan/today",
               "/spurts_retrace_daily", "/spurt_daily", "/combo_carry", "/spurt10_all_in_one_pro_signals_daily", "/daily_rej")
 _COL = {"VERY STRONG": "#18c55a", "STRONG": "#5fd37d", "GOOD": "#d9d44a", "WEAK": "#ffa733", "VERY WEAK": "#ff6b6b"}
 _TBL = re.compile(r"<table\b.*?</table>", re.I | re.S)
@@ -470,6 +476,11 @@ def _add_fund_column(html, db):
 
 def install(app):
     from flask import request
+    try:                                                    # v3.3: the Spurt study page (spurt_study.py); a failure never stops the help boxes
+        import spurt_study
+        spurt_study.install(app)
+    except Exception:
+        pass
 
     @app.after_request
     def _page_help(resp):
