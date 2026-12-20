@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v14 (20 Dec 2026) = v13 but ONE RATING (Khagen: 'make it one rating system not 2 parts'): the six checks and the nine ratios are now 15 checks in the SAME points and the SAME grade (share of known checks that pass: 85%+ VERY STRONG, 70%+ STRONG, 45%+ GOOD, 25%+ WEAK, below VERY WEAK; net profit AND reserve both falling = VERY WEAK; fewer than 4 known = UNKNOWN). No separate quality grade any more.
+# VERSION: fundamentals v17 (20 Dec 2026) = v16 + MANUAL DATA (Khagen: 'make the manual version also so that I can input the data when required'): admin-only page /fundamentals/manual?sym=XXX where you type the last 3 quarters of EPS, net profit, debt, reserve, operating cash flow, promoter % and/or the nine ratios (and market cap / price / PE) for a stock; a blank box keeps the automatic value. The trends use the SAME rules as the automatic ones, the stock is re-graded at once, and the weekend refresh never overwrites your numbers (they are put back on top of every automatic read). Saved in results/fundamentals_manual.json on the disk. Remove button per stock. Marked 'manual' on the page and in the CSV.
+# (older) VERSION: fundamentals v16 (20 Dec 2026) = v15 but a saved record is kept 6 days (was 49): every Saturday/Sunday ALL stocks are read again, so a published result is picked up at most 1 week later (Khagen: '1 week late only'). Nothing else changed.
+# (older) VERSION: fundamentals v15 (20 Dec 2026) = v14 + WEEKLY FRESHNESS (Khagen: 'max 7 weeks late after it publish'): a saved record is kept 49 days (7 weeks, was 100); every Saturday/Sunday the scanner reads again every stock older than 49 days, so a new result is picked up at most 7 weeks after it is published. Nothing else changed.
+# (older) VERSION: fundamentals v14 (20 Dec 2026) = v13 but ONE RATING (Khagen: 'make it one rating system not 2 parts'): the six checks and the nine ratios are now 15 checks in the SAME points and the SAME grade (share of known checks that pass: 85%+ VERY STRONG, 70%+ STRONG, 45%+ GOOD, 25%+ WEAK, below VERY WEAK; net profit AND reserve both falling = VERY WEAK; fewer than 4 known = UNKNOWN). No separate quality grade any more.
 # (older) VERSION: fundamentals v13 (20 Dec 2026) = v12 + QUALITY RATING (named by Khagen 20 Dec 2026): nine ratios beside the six checks - ROCE, ROE, debt/equity, promoter pledge %, sales growth, profit growth, operating margin, PEG, current ratio - each a pass/fail against a limit at the top of this file, rated VERY STRONG / STRONG / GOOD / WEAK / VERY WEAK like the six checks. The six-check grade and points are NOT changed. Saved records without the ratios are read again on the next weekend pass.
 # (older) VERSION: fundamentals v12 (20 Dec 2026) = v11 + QUARTERLY AUTO-REFRESH: once the all-stocks check has finished, every Saturday/Sunday the scanner looks for stocks whose saved record is older than 100 days and reads only those again (about one weekend run per quarter, nothing to press). Nothing else changed.
 # (older) VERSION: fundamentals v11 (20 Dec 2026) = v10 + ALL-STOCKS CHECK (named by Khagen 20 Dec 2026): every NSE stock is read ONCE, slowly, in the background, ONLY on Saturday and Sunday (market off), biggest companies first; the result is saved on the disk (results/fundamentals.json) and kept 100 days (was 7), so nothing is read again until new results are out. Page /fundamentals shows the progress, filter links (grade / points) and CSV download /fundamentals.csv (fundamentals_DD-MM-YYYY.csv). No new Render variable. Nothing else changed.
@@ -45,7 +48,7 @@ import pandas as pd
 
 log = logging.getLogger("fundamentals")
 
-TTL_DAYS = 100                     # v11: fundamentals change once a quarter (was 7 days)
+TTL_DAYS = 6                       # v16: 6 days - every weekend all stocks are older than this, so all are read again (v15: 49; v11-v14: 100; before v11: 7)
 # v13 quality limits (change here): a ratio passes when it is on the right side of its limit
 Q_ROCE_MIN = 15.0                  # return on capital employed %, at least
 Q_ROE_MIN = 15.0                   # return on equity %, at least
@@ -65,6 +68,7 @@ MIN_KNOWN = 4                      # fewer known checks than this = grade UNKNOW
 RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 PATH = os.path.join(RESULTS_DIR, "fundamentals.json")
 STATE_PATH = os.path.join(RESULTS_DIR, "fundamentals_all_state.json")
+MAN_PATH = os.path.join(RESULTS_DIR, "fundamentals_manual.json")
 _lock = threading.RLock()
 _fetching = set()
 
@@ -455,6 +459,7 @@ def fetch(sym):
     if rec.get("prom") is None and info.get("heldPercentInsiders") is not None:           # fallback: today's insider % (no trend)
         rec["prom"] = round(float(info["heldPercentInsiders"]) * 100.0, 2)
         rec["src"]["promoter"] = (note + "; today's insider % from Yahoo (no trend)")
+    _apply_manual_six(rec)                                                            # v17: numbers typed by you stay on top of the automatic ones
     quality(rec, info, inc, bal)
     grade(rec)
     return rec
@@ -495,6 +500,12 @@ def quality(rec, info, inc, bal):
         rec.update(roce=roce, roe=roe, de=de, sg=sg, pg=pg, opm=opm, peg=peg, cr=cr)
     except Exception as e:
         rec.setdefault("src", {})["quality"] = "failed: %s" % str(e)[:80]
+    _apply_manual_ratios(rec)
+    return _q_score(rec)
+
+
+def _q_score(rec):
+    """v17: the pass / fail of the nine ratios from the values already in rec (also used after a manual entry)."""
     tests = [("roce", lambda v: v >= Q_ROCE_MIN), ("roe", lambda v: v >= Q_ROE_MIN), ("de", lambda v: v <= Q_DE_MAX), ("pledge", lambda v: v <= Q_PLEDGE_MAX),
              ("sg", lambda v: v >= Q_SALES_G_MIN), ("pg", lambda v: v >= Q_PROFIT_G_MIN), ("opm", lambda v: v >= Q_OPM_MIN), ("peg", lambda v: 0 < v <= Q_PEG_MAX), ("cr", lambda v: v >= Q_CR_MIN)]
     known = pts = 0
@@ -510,6 +521,173 @@ def quality(rec, info, inc, bal):
         pts += 1 if ok else 0
     rec["q_points"], rec["q_known"], rec["q_flags"] = pts, known, flags
     return rec
+
+
+# ------------------------------------------------------------------ v17: manual data
+MAN_SERIES = [("eps", "EPS (Rs)", "eps_t", None), ("np", "Net profit (Cr)", "np_t", "np"), ("debt", "Debt (Cr)", "debt_t", "debt"), ("res", "Reserve (Cr)", "res_t", "reserve"),
+              ("ocf", "Operating cash flow (Cr)", "ocf_t", "ocf"), ("prom", "Promoter holding %", "prom_t", "prom")]
+MAN_RATIOS = [("roce", "ROCE %"), ("roe", "ROE %"), ("de", "Debt / equity"), ("pledge", "Promoter pledge %"), ("sg", "Sales growth %"), ("pg", "Profit growth %"),
+              ("opm", "Operating margin %"), ("peg", "PEG ratio"), ("cr", "Current ratio")]
+MAN_EXTRA = [("mcap", "Market cap (Cr)"), ("price", "Price"), ("pe", "PE"), ("bv", "Book value")]
+
+
+def _man_load():
+    try:
+        with open(MAN_PATH) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _man_save(d):
+    try:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+        with open(MAN_PATH + ".tmp", "w") as f:
+            json.dump(d, f)
+        os.replace(MAN_PATH + ".tmp", MAN_PATH)
+        return True
+    except Exception as e:
+        log.warning("fundamentals manual: could not save (%s)", e)
+        return False
+
+
+def _apply_manual_six(rec):
+    """Puts the typed series (newest first) on top of the automatic values and works the trend out with the usual rule."""
+    m = _man_load().get(str(rec.get("symbol", "")).upper())
+    if not m:
+        return rec
+    rec.setdefault("basis", {})
+    rec.setdefault("src", {})
+    for key, _lbl, tkey, vkey in MAN_SERIES:
+        vals = [_num(v) for v in (m.get("series", {}).get(key) or [])]
+        vals = [v for v in vals if v is not None]
+        if len(vals) < 2:
+            continue
+        if key == "prom":
+            rec[tkey] = _series_trend(vals, lambda new, old: None if new is None or old is None else ("SAME" if abs(new - old) < PROMOTER_SAME_PP else ("UP" if new > old else "DOWN")))
+        else:
+            rec[tkey] = _series_trend(vals)
+        if vkey:
+            rec[vkey] = vals[0]
+        rec["basis"][key] = "manual %d" % len(vals)
+    for k, _lbl in MAN_EXTRA:
+        if m.get("extra", {}).get(k) is not None:
+            rec[k] = m["extra"][k]
+    rec["src"]["manual"] = "numbers typed by you on %s" % m.get("date", "-")
+    rec["manual"] = True
+    return rec
+
+
+def _apply_manual_ratios(rec):
+    m = _man_load().get(str(rec.get("symbol", "")).upper())
+    if m:
+        for k, _lbl in MAN_RATIOS:
+            if m.get("ratios", {}).get(k) is not None:
+                rec[k] = m["ratios"][k]
+    return rec
+
+
+def regrade(rec):
+    """Re-works the trends, the ratio pass/fail and the grade of a saved record from the manual numbers (no new download)."""
+    _apply_manual_six(rec)
+    _apply_manual_ratios(rec)
+    _q_score(rec)
+    grade(rec)
+    return rec
+
+
+def manual_save(sym, form):
+    """form = dict of strings. Blank = leave automatic. Returns (ok, message)."""
+    sym = str(sym).strip().upper()
+    if not sym:
+        return False, "type the stock symbol"
+    series, ratios, extra = {}, {}, {}
+    for key, _l, _t, _v in MAN_SERIES:
+        vals = [_num(form.get("%s_%d" % (key, i))) for i in (1, 2, 3)]
+        vals = [v for v in vals if v is not None]
+        if len(vals) == 1:
+            return False, "%s: type at least 2 quarters (latest first) or leave all boxes empty" % _l
+        if vals:
+            series[key] = vals
+    for k, _l in MAN_RATIOS:
+        v = _num(form.get("r_" + k))
+        if v is not None:
+            ratios[k] = v
+    for k, _l in MAN_EXTRA:
+        v = _num(form.get("x_" + k))
+        if v is not None:
+            extra[k] = v
+    if not (series or ratios or extra):
+        return False, "nothing typed"
+    with _lock:
+        d = _man_load()
+        d[sym] = {"series": series, "ratios": ratios, "extra": extra, "date": time.strftime("%d-%m-%Y", time.gmtime(time.time() + 19800))}
+        if not _man_save(d):
+            return False, "could not save on the disk"
+        db = _load()
+        rec = db.get(sym) or {"symbol": sym, "t": time.time(), "src": {}, "basis": {}}
+        regrade(rec)
+        rec.setdefault("basis", {})
+        if not rec["basis"]:
+            rec["basis"] = {"manual": "manual"}
+        if rec.get("q_known") is None:
+            rec["q_known"] = 0
+        db[sym] = rec
+        _save(db)
+    return True, "saved %s: %s %s/%s" % (sym, rec.get("grade"), rec.get("points"), rec.get("known"))
+
+
+def manual_remove(sym):
+    sym = str(sym).strip().upper()
+    with _lock:
+        d = _man_load()
+        if sym in d:
+            d.pop(sym)
+            _man_save(d)
+    rec = get(sym, refresh=True)                                                          # read it again from the sources, without the typed numbers
+    return "removed manual data of %s%s" % (sym, (": now %s %s/%s" % (rec.get("grade"), rec.get("points"), rec.get("known"))) if rec else "")
+
+
+def manual_html(sym="", msg=""):
+    import html as _h
+    sym = (sym or "").strip().upper()
+    m = _man_load().get(sym, {})
+    rec = _load().get(sym) or {}
+    css = ("<style>body{font-family:Arial,sans-serif;margin:12px;background:#0f1218;color:#e6e9ef}table{border-collapse:collapse;margin-bottom:18px}th,td{border:1px solid #2a3140;padding:6px 8px;font-size:14px}"
+           "th{background:#1b2230}.m{color:#aab;font-size:13px;margin:6px 0 12px}a{color:#6cb6ff}input,button{padding:6px 8px;font-size:14px}input.n{width:90px}.ok{color:#69f0ae}</style>")
+    out = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fundamentals - manual data</title>' + css + "</head><body>"
+    out += "<h2>Fundamentals - type the data yourself</h2><div class='m'>Type only what you want to set. <b>A blank box keeps the automatic value.</b> Quarters: latest first (3 boxes; 2 are enough). The trend uses the same rule as the automatic one. Your numbers stay on top when the weekend refresh runs. <a href='/fundamentals' target=_blank rel=noopener>back to /fundamentals</a></div>"
+    if msg:
+        out += "<p class='ok'><b>%s</b></p>" % _h.escape(msg)
+    out += "<form method=get style='margin:8px 0'><input name=sym placeholder='stock symbol' value='%s' maxlength=30> <button>Open</button></form>" % _h.escape(sym)
+    if sym:
+        sv = m.get("series", {})
+        out += "<form method=post action='/fundamentals/manual'><input type=hidden name=sym value='%s'><h3>%s</h3>" % (_h.escape(sym), _h.escape(sym))
+        if rec:
+            out += "<div class='m'>Now: %s %s/%s%s</div>" % (_h.escape(str(rec.get("grade"))), rec.get("points"), rec.get("known"), " (has manual numbers, entered %s)" % _h.escape(str(m.get("date"))) if m else "")
+        out += "<table><tr><th>Check</th><th>Latest quarter</th><th>Quarter before</th><th>One more before</th></tr>"
+        for key, lbl, _t, _v in MAN_SERIES:
+            cur = sv.get(key) or []
+            out += "<tr><td>%s</td>%s</tr>" % (_h.escape(lbl), "".join("<td><input class=n name='%s_%d' value='%s'></td>" % (key, i + 1, _h.escape(str(cur[i])) if i < len(cur) else "") for i in range(3)))
+        out += "</table><table><tr><th>Ratio</th><th>Value</th><th>Rule</th></tr>"
+        rules = {"roce": ">= %g" % Q_ROCE_MIN, "roe": ">= %g" % Q_ROE_MIN, "de": "<= %g" % Q_DE_MAX, "pledge": "<= %g" % Q_PLEDGE_MAX, "sg": ">= %g" % Q_SALES_G_MIN, "pg": ">= %g" % Q_PROFIT_G_MIN,
+                 "opm": ">= %g" % Q_OPM_MIN, "peg": "0 to %g" % Q_PEG_MAX, "cr": ">= %g" % Q_CR_MIN}
+        for k, lbl in MAN_RATIOS:
+            v = m.get("ratios", {}).get(k)
+            out += "<tr><td>%s</td><td><input class=n name='r_%s' value='%s'></td><td>%s</td></tr>" % (_h.escape(lbl), k, "" if v is None else _h.escape(str(v)), rules[k])
+        out += "</table><table><tr><th>Other (optional)</th><th>Value</th></tr>"
+        for k, lbl in MAN_EXTRA:
+            v = m.get("extra", {}).get(k)
+            out += "<tr><td>%s</td><td><input class=n name='x_%s' value='%s'></td></tr>" % (_h.escape(lbl), k, "" if v is None else _h.escape(str(v)))
+        out += "</table><button>Save and re-grade now</button></form>"
+        if m:
+            out += "<form method=post action='/fundamentals/manual' style='margin-top:14px'><input type=hidden name=sym value='%s'><input type=hidden name=remove value=1><button>Remove my numbers for %s (read the sources again)</button></form>" % (_h.escape(sym), _h.escape(sym))
+    allm = _man_load()
+    if allm:
+        out += "<h3>Stocks with manual numbers</h3><table><tr><th>Stock</th><th>Entered</th></tr>%s</table>" % "".join(
+            "<tr><td><a href='/fundamentals/manual?sym=%s'>%s</a></td><td>%s</td></tr>" % (_h.escape(k), _h.escape(k), _h.escape(str(v.get("date", "-")))) for k, v in sorted(allm.items()))
+    return out + "</body></html>"
 
 
 def grade(rec):
@@ -751,10 +929,10 @@ def csv_text():
     o = io.StringIO()
     w = _csv.writer(o)
     w.writerow(["symbol", "grade", "points", "known_checks", "market_cap_cr", "price", "pe", "book_value", "promoter_pct", "debt_cr", "reserve_cr", "reserve_to_debt", "net_profit_cr", "op_cash_flow_cr",
-                "eps_trend", "debt_trend", "reserve_trend", "net_profit_trend", "promoter_trend", "ocf_trend", "six_checks_points", "six_checks_known", "ratio_points", "ratio_known", "roce_pct", "roe_pct", "debt_to_equity", "pledge_pct", "sales_growth_pct", "profit_growth_pct", "opm_pct", "peg", "current_ratio", "read_on"])
+                "eps_trend", "debt_trend", "reserve_trend", "net_profit_trend", "promoter_trend", "ocf_trend", "six_checks_points", "six_checks_known", "ratio_points", "ratio_known", "manual", "roce_pct", "roe_pct", "debt_to_equity", "pledge_pct", "sales_growth_pct", "profit_growth_pct", "opm_pct", "peg", "current_ratio", "read_on"])
     for r in rows:
         w.writerow([r.get("symbol"), r.get("grade"), r.get("points"), r.get("known"), r.get("mcap"), r.get("price"), r.get("pe"), r.get("bv"), r.get("prom"), r.get("debt"), r.get("reserve"), r.get("r2d"),
-                    r.get("np"), r.get("ocf"), r.get("eps_t"), r.get("debt_t"), r.get("res_t"), r.get("np_t"), r.get("prom_t"), r.get("ocf_t"), r.get("p6"), r.get("k6"), r.get("q_points"), r.get("q_known"), r.get("roce"), r.get("roe"), r.get("de"), r.get("pledge"), r.get("sg"), r.get("pg"), r.get("opm"), r.get("peg"), r.get("cr"), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))])
+                    r.get("np"), r.get("ocf"), r.get("eps_t"), r.get("debt_t"), r.get("res_t"), r.get("np_t"), r.get("prom_t"), r.get("ocf_t"), r.get("p6"), r.get("k6"), r.get("q_points"), r.get("q_known"), "yes" if r.get("manual") else "", r.get("roce"), r.get("roe"), r.get("de"), r.get("pledge"), r.get("sg"), r.get("pg"), r.get("opm"), r.get("peg"), r.get("cr"), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))])
     return o.getvalue()
 
 
@@ -794,7 +972,7 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
                 "The six checks: 1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. net profit and reserve both falling = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v14)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v14)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
@@ -820,6 +998,7 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
                         _ok = _fl.get(_k)
                         out += "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (_n_, _f(r.get(_k)), _rule, "<span style='color:#888'>unknown</span>" if _ok is None else ("<span style='color:#69f0ae'>pass</span>" if _ok else "<span style='color:#ff5252'>fail</span>"))
                     out += "</table>"
+                out += "<div class='m'><a href='/fundamentals/manual?sym=%s' target=_blank rel=noopener>type or correct the numbers of %s yourself</a>%s</div>" % (_h.escape(r["symbol"]), _h.escape(r["symbol"]), " &middot; <b>this stock has manual numbers</b>" if r.get("manual") else "")
                 out += "<div class='m'>Sources: " + "; ".join("%s: %s" % (_h.escape(k), _h.escape(str(v))) for k, v in r["src"].items()) + "</div>"
         _d = _load()
         _st = _state_load()
@@ -827,8 +1006,8 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
         _n = len(_d)
         _stat = _all.get("msg") if (_all.get("running") or not _st.get("finished")) else "finished %s" % _st.get("finished")
         _day = time.strftime("%d-%m-%Y", time.gmtime(time.time() + 19800))
-        out += ("<div class='m'><b>All-stocks check (one time, Saturday and Sunday only):</b> %s. Stocks saved: %d%s. "
-                "<a href='/fundamentals.csv' target=_blank rel=noopener>Download CSV (fundamentals_%s.csv)</a></div>" % (_h.escape(str(_stat)), _n, (" of about %d" % _tot) if _tot else "", _day))
+        out += ("<div class='m'><b>All-stocks check (Saturday and Sunday only; each stock is read again when its record is older than %d days):</b> %s. Stocks saved: %d%s. "
+                "<a href='/fundamentals.csv' target=_blank rel=noopener>Download CSV (fundamentals_%s.csv)</a></div>" % (TTL_DAYS, _h.escape(str(_stat)), _n, (" of about %d" % _tot) if _tot else "", _day))
         out += ("<div class='m'>Show: <a href='/fundamentals'>all</a> &middot; <a href='/fundamentals?grade=VERY+STRONG'>VERY STRONG</a> &middot; <a href='/fundamentals?grade=STRONG'>STRONG</a> &middot; "
                 "<a href='/fundamentals?min=12'>12 points or more</a> &middot; <a href='/fundamentals?min=10'>10 or more</a> &middot; <a href='/fundamentals?grade=UNKNOWN'>UNKNOWN</a></div>")
         allr = sorted(_d.values(), key=lambda r: (-(r.get("points") or 0), -(r.get("mcap") or 0), r["symbol"]))
@@ -841,8 +1020,8 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
         if both:
             allr = [r for r in allr if (r.get("points") or 0) >= 5 and r.get("q_grade") in ("STRONG", "VERY STRONG")]
         if allr:
-            rows = "".join("<tr><td><a href='/fundamentals?sym=%s' target=_blank rel=noopener>%s</a></td><td style='color:%s'>%s</td><td>%s / %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
-                           % (_h.escape(r["symbol"]), _h.escape(r["symbol"]), _gcol(r.get("grade")), r.get("grade", "-"), r.get("points", 0), r.get("known", 0), _f(r.get("mcap"), 0), _f(r.get("pe")),
+            rows = "".join("<tr><td><a href='/fundamentals?sym=%s' target=_blank rel=noopener>%s</a>%s</td><td style='color:%s'>%s</td><td>%s / %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+                           % (_h.escape(r["symbol"]), _h.escape(r["symbol"]), " *" if r.get("manual") else "", _gcol(r.get("grade")), r.get("grade", "-"), r.get("points", 0), r.get("known", 0), _f(r.get("mcap"), 0), _f(r.get("pe")),
                               _f(r.get("prom")), _f(r.get("r2d")), _f(r.get("roce"), 1), _f(r.get("roe"), 1), _f(r.get("de")), _f(r.get("pledge"), 1), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))) for r in allr)
             out += "<h3>Stocks checked (%d shown)</h3>" % len(allr) + "<table><tr><th>Stock</th><th>Grade</th><th>Points</th><th>Market cap Cr</th><th>PE</th><th>Promoter %%</th><th>Reserve/debt</th><th>ROCE %%</th><th>ROE %%</th><th>Debt/equity</th><th>Pledge %%</th><th>Read on</th></tr>%s</table>" % rows
         return out + "</body></html>"
@@ -923,7 +1102,26 @@ def install(app=None):
                 fn = "fundamentals_%s.csv" % time.strftime("%d-%m-%Y", time.gmtime(time.time() + 19800))
                 return Response(csv_text(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=" + fn})
             app.add_url_rule("/fundamentals", "fundamentals_page", _page)
+            def _admin_only():
+                from flask import session
+                return session.get("role") == "admin"
+            def _manual():
+                if not _admin_only():
+                    return Response("Manual data entry is for the admin login only.", status=403)
+                msg = ""
+                sym = (request.values.get("sym") or "").strip().upper()
+                if request.method == "POST":
+                    try:
+                        if request.form.get("remove"):
+                            msg = manual_remove(sym)
+                        else:
+                            ok, msg = manual_save(sym, request.form)
+                            msg = ("" if ok else "NOT saved: ") + msg
+                    except Exception as e:
+                        msg = "error: %s" % str(e)[:100]
+                return manual_html(sym, msg)
             app.add_url_rule("/fundamentals.csv", "fundamentals_csv", _csv)
+            app.add_url_rule("/fundamentals/manual", "fundamentals_manual", _manual, methods=["GET", "POST"])
             app.add_url_rule("/fundamentals/probe", "fundamentals_probe", lambda: probe_html((request.args.get("sym") or "HFCL")))
             threading.Thread(target=_all_kick_loop, name="fundamentals_all_kick", daemon=True).start()          # v11: weekend all-stocks check
     except Exception as e:
