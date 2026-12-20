@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: page_help v3.3 (20 Dec 2026, study text: runs at night) = v3.2 + starts spurt_study.py (the 'Spurt study' page /spurt_study, upload it too) + its how-to box + Fundamentals column on that page. Nothing else changed.
+# VERSION: page_help v3.4 (20 Dec 2026) = v3.3 + a 'spurt_study' button on the home page, in the Spurt scanners tile right after spurts_retrace_daily (Khagen: 'where is the study page'). Nothing else changed.
+# (older) VERSION: page_help v3.3 (20 Dec 2026, study text: runs at night) = v3.2 + starts spurt_study.py (the 'Spurt study' page /spurt_study, upload it too) + its how-to box + Fundamentals column on that page. Nothing else changed.
 # (older) VERSION: page_help v3.2 (20 Dec 2026, red pledge warning beside the grade; symbol links with & encoded; /spurt_daily and /spurts_retrace_daily tables included) = v2 + a FUNDAMENTALS column (grade + points, link to /fundamentals) added to the stock tables of the swing / daily pages listed in FUND_PAGES (named by Khagen 20 Dec 2026: 'connect the rating to those pages'). Read-only: it only reads the saved records of /fundamentals, it never starts a data read.
 # (older) VERSION: page_help v2 (20 Dec 2026) = v1 + the box is OPEN when the page opens (click its title line to wrap / fold it)
 # (older) VERSION: page_help v1 (20 Dec 2026)
@@ -488,6 +489,14 @@ def install(app):
             if request.method != "GET" or resp.status_code != 200 or resp.mimetype != "text/html" or resp.direct_passthrough:
                 return resp
             path = request.path.rstrip("/") or "/"
+            if path == "/":                                         # v3.4: the Spurt study button on the home page
+                h0 = resp.get_data(as_text=True)
+                if "href='/spurt_study'" not in h0:
+                    m0 = re.search(r"<div class=r><a class=pg href='/spurts_retrace_daily'.*?</div>", h0, re.S)
+                    if m0:
+                        h0 = h0[:m0.end()] + "<div class=r><a class=pg href='/spurt_study' target=_blank rel=noopener>spurt_study</a></div>" + h0[m0.end():]
+                        resp.set_data(h0)
+                return resp
             if path not in HELP and path not in FUND_PAGES:
                 return resp
             html = resp.get_data(as_text=True)

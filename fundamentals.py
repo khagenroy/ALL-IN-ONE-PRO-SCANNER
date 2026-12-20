@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v27 (20 Dec 2026) = v26 + NEW-DATA ALERT (Khagen: 'I need alert when the scanner get some new data because then I know something may have to be put manually'): at the end of the Saturday/Sunday read ONE alert (phone, Telegram and the /alerts page, through early_follow.relay_alert) lists the stocks whose NEW data was found this week in ANY of the 15 points (a trend mark changed or newly read, a ratio newly read or its pass/fail flipped, a new quarter, a changed promoter holding) - and marks the ones where you typed numbers by hand (check them). The same list is shown in a box on /fundamentals. Alert only: no order, no change to the swing pages, no change to the grade.
+# VERSION: fundamentals v28 (20 Dec 2026) = v27 + ETFs, index funds, gilt / gold funds and mutual funds are NOT stocks and are left out (Khagen saw QNIFTY, SBIGOLD, SBIBANKNIF ... in the list: 'listed all ETF and mutual fund also'): (1) Yahoo says what a symbol is (quoteType ETF / MUTUALFUND / INDEX) and the record is marked fund; (2) the names in Dhan's scrip master (ETF, BEES, FUND, GILT, LIQUID, INDEX, NIFTY, SENSEX ...) are used to leave them out of the stock list; (3) funds are hidden from the list, the CSV and the counts and are not read again.
+# (older) VERSION: fundamentals v27 (20 Dec 2026) = v26 + NEW-DATA ALERT (Khagen: 'I need alert when the scanner get some new data because then I know something may have to be put manually'): at the end of the Saturday/Sunday read ONE alert (phone, Telegram and the /alerts page, through early_follow.relay_alert) lists the stocks whose NEW data was found this week in ANY of the 15 points (a trend mark changed or newly read, a ratio newly read or its pass/fail flipped, a new quarter, a changed promoter holding) - and marks the ones where you typed numbers by hand (check them). The same list is shown in a box on /fundamentals. Alert only: no order, no change to the swing pages, no change to the grade.
 # (older) VERSION: fundamentals v26 (20 Dec 2026) = v25 + WARNING LINE for a very high promoter pledge (Q_PLEDGE_WARN = 30 %, top of file): red line on the stock page, red '! pledge X%' beside the grade in the list, 'warning' column in the CSV, 'WARNING:' text in the alert tags. The grade is NOT changed (Khagen: 'a warning line though it is strong').
 # (older) VERSION: fundamentals v25 (20 Dec 2026) = v24 + FIX symbols with & (GVT&D, M&M, J&KBANK...): the links were not encoded, so ?sym=GVT&D opened / SAVED the stock 'GVT' (Khagen: pledge saved but not shown in the list). Links are encoded now and old links are put together again.
 # (older) VERSION: fundamentals v24 (20 Dec 2026) = v23 + TYPED NUMBERS ONLY FILL GAPS: at every weekend re-read, a field the scanner can now read by itself (3 quarters / 3 half-years for the six checks, any value for the ratios and market data) keeps the AUTOMATIC value and the number you typed for it is dropped from the manual file (Khagen: 'if later the scanner can read it automatically, why do I need to type'). Fields still missing keep your typed number.
@@ -397,6 +398,8 @@ def fetch(sym):
             rec["src"]["yahoo statements"] = "failed: %s" % str(e)[:80]
         else:
             rec["src"]["yahoo statements"] = "ok" if (inc is not None and not getattr(inc, "empty", True)) else "empty"
+        if str(info.get("quoteType") or "").upper() in ("ETF", "MUTUALFUND", "INDEX"):
+            rec["fund"] = True                                                     # v28: Yahoo says it is a fund, not a company
         rec["mcap"] = _cr(info.get("marketCap"))
         rec["price"] = _num(info.get("currentPrice") or info.get("regularMarketPrice"))
         if rec["mcap"] is None or rec["price"] is None:                       # 'info' is often rate limited: the light call usually still answers
@@ -889,6 +892,47 @@ def _state_save(d):
         log.warning("fundamentals all: state not saved (%s)", e)
 
 
+_FUND_NAME = None
+_FUND_RX = None
+
+
+def _fund_names():
+    """v28: symbols that Dhan's scrip master shows as ETF / index fund / mutual fund / gilt / liquid fund (by instrument type or by name). Best effort, cached; an empty set when the file cannot be read."""
+    global _FUND_NAME, _FUND_RX
+    if _FUND_NAME is not None:
+        return _FUND_NAME
+    out = set()
+    try:
+        import re
+        import scrip_master
+        _FUND_RX = re.compile(r"(\bETF\b|\bBEES\b|\bFUND\b|\bGILT\b|\bLIQUID\b|\bINDEX\b|\bNIFTY\b|\bSENSEX\b|\bMUTUAL\b|\bETFS\b|\bG-SEC\b)", re.I)
+        scrip_master._ensure_fresh_cache()
+        df = pd.read_csv(scrip_master.CACHE_FILE, dtype=str)
+        df = df[(df["SEM_EXM_EXCH_ID"].str.upper() == "NSE") & (df["SEM_SERIES"].str.upper() == "EQ")]
+        ncols = [c for c in ("SM_SYMBOL_NAME", "SEM_CUSTOM_SYMBOL") if c in df.columns]
+        tcol = "SEM_EXCH_INSTRUMENT_TYPE" if "SEM_EXCH_INSTRUMENT_TYPE" in df.columns else None
+        for _, row in df.iterrows():
+            sym = str(row["SEM_TRADING_SYMBOL"]).strip().upper()
+            nm = " ".join(str(row[c]) for c in ncols)
+            ty = str(row[tcol]).strip().upper() if tcol else ""
+            if _FUND_RX.search(nm) or ty in ("ETF", "MF", "MUTUAL FUND", "IDX", "INDEX"):
+                out.add(sym)
+    except Exception as e:
+        log.warning("fundamentals: fund names not read (%s)", e)
+    _FUND_NAME = out
+    return out
+
+
+def is_fund(sym_or_rec):
+    """v28: True for an ETF / index fund / mutual fund (a record marked fund, or a symbol Dhan's scrip master shows as one)."""
+    try:
+        if isinstance(sym_or_rec, dict):
+            return bool(sym_or_rec.get("fund")) or str(sym_or_rec.get("symbol", "")).upper() in _fund_names()
+        return str(sym_or_rec).upper() in _fund_names()
+    except Exception:
+        return False
+
+
 def _universe():
     """Every NSE stock, biggest companies first (market_cap_universe.csv), then the rest of Dhan's NSE equity list."""
     first, seen = [], set()
@@ -911,7 +955,9 @@ def _universe():
                 rest.append(s_)
     except Exception as e:
         log.warning("fundamentals all: NSE list not read (%s)", e)
-    return first + rest
+    names = _fund_names()
+    saved = _load()
+    return [x for x in (first + rest) if x not in names and not (saved.get(x) or {}).get("fund")]       # v28: no ETFs / mutual funds
 
 
 def _fresh(r):
@@ -924,7 +970,7 @@ def _newdata(old, new):
     Nine ratios: a value that was missing and is now read, or the pass / fail flipped (a small move of the number alone is not news).
     Also: a new quarter, a changed promoter holding."""
     try:
-        if not old or not new or "lq" not in old:                                   # a record saved before v27 is only the starting point (no flood of alerts at the first read)
+        if not old or not new or "q_known" not in old:                              # a record from before the 15-check rating is only the starting point (no flood of alerts); records of this weekend (no quarter date yet) already work for the 15 points
             return ""
         out = []
         if new.get("lq") and old.get("lq") and new["lq"] > old["lq"]:
@@ -1082,7 +1128,7 @@ def _all_kick_loop():
 def csv_text():
     import io
     import csv as _csv
-    rows = sorted(_load().values(), key=lambda r: (-(r.get("points") or 0), -(r.get("mcap") or 0)))
+    rows = sorted([r for r in _load().values() if not is_fund(r)], key=lambda r: (-(r.get("points") or 0), -(r.get("mcap") or 0)))
     o = io.StringIO()
     w = _csv.writer(o)
     w.writerow(["symbol", "grade", "points", "known_checks", "market_cap_cr", "price", "pe", "book_value", "promoter_pct", "debt_cr", "reserve_cr", "reserve_to_debt", "net_profit_cr", "op_cash_flow_cr",
@@ -1161,7 +1207,7 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
                     out += "</table>"
                 out += "<div class='m'><a href='/fundamentals/manual?sym=%s' target=_blank rel=noopener>type or correct the numbers of %s yourself</a>%s</div>" % (_q(r["symbol"], safe=''), _h.escape(r["symbol"]), " &middot; <b>this stock has manual numbers</b>" if r.get("manual") else "")
                 out += "<div class='m'>Sources: " + "; ".join("%s: %s" % (_h.escape(k), _h.escape(str(v))) for k, v in r["src"].items()) + "</div>"
-        _d = _load()
+        _d = {k: v for k, v in _load().items() if not is_fund(v)}                   # v28: funds are not shown
         _st = _state_load()
         _tot = _all.get("total") or _st.get("total") or 0
         _n = len(_d)
