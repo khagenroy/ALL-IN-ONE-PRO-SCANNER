@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: page_help v3.6 (20 Dec 2026) = v3.5 + the Fundamentals column (grade + points) on MORE stock pages (Khagen: 'those pages are not linked to the rating'): the six sections of /swing_signals (/swing_signals/s/a ... /f, each with its own how-to text), every spurt10 section page, the spurt scanner pages (spurt_flush, spurt_red, spurt_buy, spurt_sweep, spurt_sell, spurtpb, volspurt, spz, zone_touch, spurt_daily_follow), combo_*, early_follow, sma3_cross, sma200 pages, scanner, gainers, best pages. Pages without a stock table, and history pages, are left alone.
+# VERSION: page_help v3.7 (20 Dec 2026) = v3.6 + starts guest_alerts.py (a teacher login sees only guest alerts, never the bridge alerts; upload it too).
+# (older) VERSION: page_help v3.6 (20 Dec 2026) = v3.5 + the Fundamentals column (grade + points) on MORE stock pages (Khagen: 'those pages are not linked to the rating'): the six sections of /swing_signals (/swing_signals/s/a ... /f, each with its own how-to text), every spurt10 section page, the spurt scanner pages (spurt_flush, spurt_red, spurt_buy, spurt_sweep, spurt_sell, spurtpb, volspurt, spz, zone_touch, spurt_daily_follow), combo_*, early_follow, sma3_cross, sma200 pages, scanner, gainers, best pages. Pages without a stock table, and history pages, are left alone.
 # (older) VERSION: page_help v3.5 (20 Dec 2026) = v3.4 + csv chip beside spurt_study on the home page and the study how-to text with the scorecard. Nothing else changed.
 # (older) VERSION: page_help v3.4 (20 Dec 2026) = v3.3 + a 'spurt_study' button on the home page, in the Spurt scanners tile right after spurts_retrace_daily (Khagen: 'where is the study page'). Nothing else changed.
 # (older) VERSION: page_help v3.3 (20 Dec 2026, study text: runs at night) = v3.2 + starts spurt_study.py (the 'Spurt study' page /spurt_study, upload it too) + its how-to box + Fundamentals column on that page. Nothing else changed.
@@ -541,6 +542,11 @@ def install(app):
     try:                                                    # v3.3: the Spurt study page (spurt_study.py); a failure never stops the help boxes
         import spurt_study
         spurt_study.install(app)
+    except Exception:
+        pass
+    try:                                                    # v3.7: guest alerts (guest_alerts.py)
+        import guest_alerts
+        guest_alerts.install(app)
     except Exception:
         pass
 
