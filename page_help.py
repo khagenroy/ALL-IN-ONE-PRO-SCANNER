@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: page_help v2 (20 Dec 2026) = v1 + the box is OPEN when the page opens (click its title line to wrap / fold it)
+# VERSION: page_help v3 (20 Dec 2026, /spurt_daily and /spurts_retrace_daily tables included) = v2 + a FUNDAMENTALS column (grade + points, link to /fundamentals) added to the stock tables of the swing / daily pages listed in FUND_PAGES (named by Khagen 20 Dec 2026: 'connect the rating to those pages'). Read-only: it only reads the saved records of /fundamentals, it never starts a data read.
+# (older) VERSION: page_help v2 (20 Dec 2026) = v1 + the box is OPEN when the page opens (click its title line to wrap / fold it)
 # (older) VERSION: page_help v1 (20 Dec 2026)
 """page_help.py - a "How to use this page / how to get the best result" box on every scanner page (asked by Khagen 20 Dec 2026).
 
@@ -402,6 +403,64 @@ def _box(path):
             "<p style='opacity:.7;font-size:12px'>Always trade with a stop loss and the size your risk limit allows. A signal is a candidate, not a promise.</p></details>")
 
 
+# ---------------------------------------------------------------- FUNDAMENTALS column on the swing / daily pages (v3)
+FUND_PAGES = ("/daily_scan", "/swing_signals", "/swing", "/invest", "/daily_strong", "/daily_weak", "/daily_zone", "/plan", "/plan/today",
+              "/spurts_retrace_daily", "/spurt_daily", "/combo_carry", "/spurt10_all_in_one_pro_signals_daily", "/daily_rej")
+_COL = {"VERY STRONG": "#18c55a", "STRONG": "#5fd37d", "GOOD": "#d9d44a", "WEAK": "#ffa733", "VERY WEAK": "#ff6b6b"}
+_TBL = re.compile(r"<table\b.*?</table>", re.I | re.S)
+_ROW = re.compile(r"<tr\b[^>]*>.*?</tr>", re.I | re.S)
+_CELL = re.compile(r"<(t[dh])\b([^>]*)>(.*?)</\1>", re.I | re.S)
+_TAGS = re.compile(r"<[^>]+>")
+_SYM = re.compile(r"^[A-Z0-9][A-Z0-9&\-]{0,19}$")
+
+
+def _fund_cell(sym, db):
+    r = db.get(sym)
+    if not r or (r.get("known") or 0) < 1:
+        return "<td style='color:#888;white-space:nowrap' title='not read yet - the weekend check reads every stock'>-</td>"
+    g = r.get("grade", "-")
+    return ("<td style='white-space:nowrap'><a href='/fundamentals?sym=%s' target='_blank' rel='noopener' style='color:%s;text-decoration:none'><b>%s</b> %s/%s</a></td>"
+            % (escape(sym), _COL.get(g, "#aaa"), escape("unknown" if g == "UNKNOWN" else g), r.get("points", 0), r.get("known", 0)))
+
+
+def _add_fund_column(html, db):
+    from html import unescape
+
+    def table(m):
+        t = m.group(0)
+        if "colspan" in t.lower() or "fundamentals" in t.lower():
+            return t
+        rows = _ROW.findall(t)
+        if len(rows) < 2:
+            return t
+        head = _CELL.findall(rows[0])
+        idx = None
+        for i, (_k, _a, inner) in enumerate(head):
+            if _TAGS.sub("", inner).strip().lower() in ("stock", "symbol", "scrip", "stock symbol"):
+                idx = i
+                break
+        if idx is None:
+            return t
+        out = t
+        done = 0
+        for rw in rows:
+            cells = _CELL.findall(rw)
+            if len(cells) != len(head):
+                continue
+            if rw is rows[0]:
+                new = re.sub(r"</tr>\s*$", "<th>Fundamentals</th></tr>", rw, flags=re.I)
+            else:
+                sym = unescape(_TAGS.sub("", cells[idx][2])).strip().split(" ")[0].upper().replace(".NS", "")
+                if not _SYM.match(sym):
+                    continue
+                new = re.sub(r"</tr>\s*$", lambda _m: _fund_cell(sym, db) + "</tr>", rw, flags=re.I)
+            out = out.replace(rw, new, 1)
+            done += 1
+        return out
+
+    return _TBL.sub(table, html)
+
+
 def install(app):
     from flask import request
 
@@ -411,10 +470,19 @@ def install(app):
             if request.method != "GET" or resp.status_code != 200 or resp.mimetype != "text/html" or resp.direct_passthrough:
                 return resp
             path = request.path.rstrip("/") or "/"
-            if path not in HELP:
+            if path not in HELP and path not in FUND_PAGES:
                 return resp
             html = resp.get_data(as_text=True)
-            if "id=pg-help" in html or "</body>" not in html.lower():
+            if "</body>" not in html.lower():
+                return resp
+            if path in FUND_PAGES:                                  # v3: grade column in the stock tables
+                try:
+                    import fundamentals
+                    html = _add_fund_column(html, fundamentals._load())
+                except Exception:
+                    pass
+            if path not in HELP or "id=pg-help" in html:
+                resp.set_data(html)
                 return resp
             box = _box(path)
             m = re.search(r"</h1>", html[:6000], re.I) or re.search(r"</h2>", html[:6000], re.I)
