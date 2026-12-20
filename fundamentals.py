@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v17 (20 Dec 2026) = v16 + MANUAL DATA (Khagen: 'make the manual version also so that I can input the data when required'): admin-only page /fundamentals/manual?sym=XXX where you type the last 3 quarters of EPS, net profit, debt, reserve, operating cash flow, promoter % and/or the nine ratios (and market cap / price / PE) for a stock; a blank box keeps the automatic value. The trends use the SAME rules as the automatic ones, the stock is re-graded at once, and the weekend refresh never overwrites your numbers (they are put back on top of every automatic read). Saved in results/fundamentals_manual.json on the disk. Remove button per stock. Marked 'manual' on the page and in the CSV.
+# VERSION: fundamentals v20 (20 Dec 2026) = v19 but the nine ratio rules are written plainly in the headers (ROCE >15, pledge <10, PEG <1.5 ...) and are now STRICT (above / below the limit, not equal) so the header tells exactly what passes. Nothing else changed.
+# (older) VERSION: fundamentals v19 (20 Dec 2026) = v18 + each column header of the list shows its pass rule (rising / falling / >= 15 ...), read from the limits at the top of the file. Nothing else changed.
+# (older) VERSION: fundamentals v18 (20 Dec 2026) = v17 + the stock LIST shows all 15 checks, one column each (Khagen: 'can we list all 15 point here'): six check marks (tick / cross / dash) and the nine ratio values coloured green / red / grey by their rule. Nothing else changed.
+# (older) VERSION: fundamentals v17 (20 Dec 2026) = v16 + MANUAL DATA (Khagen: 'make the manual version also so that I can input the data when required'): admin-only page /fundamentals/manual?sym=XXX where you type the last 3 quarters of EPS, net profit, debt, reserve, operating cash flow, promoter % and/or the nine ratios (and market cap / price / PE) for a stock; a blank box keeps the automatic value. The trends use the SAME rules as the automatic ones, the stock is re-graded at once, and the weekend refresh never overwrites your numbers (they are put back on top of every automatic read). Saved in results/fundamentals_manual.json on the disk. Remove button per stock. Marked 'manual' on the page and in the CSV.
 # (older) VERSION: fundamentals v16 (20 Dec 2026) = v15 but a saved record is kept 6 days (was 49): every Saturday/Sunday ALL stocks are read again, so a published result is picked up at most 1 week later (Khagen: '1 week late only'). Nothing else changed.
 # (older) VERSION: fundamentals v15 (20 Dec 2026) = v14 + WEEKLY FRESHNESS (Khagen: 'max 7 weeks late after it publish'): a saved record is kept 49 days (7 weeks, was 100); every Saturday/Sunday the scanner reads again every stock older than 49 days, so a new result is picked up at most 7 weeks after it is published. Nothing else changed.
 # (older) VERSION: fundamentals v14 (20 Dec 2026) = v13 but ONE RATING (Khagen: 'make it one rating system not 2 parts'): the six checks and the nine ratios are now 15 checks in the SAME points and the SAME grade (share of known checks that pass: 85%+ VERY STRONG, 70%+ STRONG, 45%+ GOOD, 25%+ WEAK, below VERY WEAK; net profit AND reserve both falling = VERY WEAK; fewer than 4 known = UNKNOWN). No separate quality grade any more.
@@ -49,7 +52,7 @@ import pandas as pd
 log = logging.getLogger("fundamentals")
 
 TTL_DAYS = 6                       # v16: 6 days - every weekend all stocks are older than this, so all are read again (v15: 49; v11-v14: 100; before v11: 7)
-# v13 quality limits (change here): a ratio passes when it is on the right side of its limit
+# v13 quality limits (change here): a ratio passes when it is above (ROCE, ROE, growth, margin, current ratio) or below (debt/equity, pledge, PEG) its limit - v20: strictly, equal does not pass
 Q_ROCE_MIN = 15.0                  # return on capital employed %, at least
 Q_ROE_MIN = 15.0                   # return on equity %, at least
 Q_DE_MAX = 1.0                     # debt / equity, at most
@@ -506,8 +509,8 @@ def quality(rec, info, inc, bal):
 
 def _q_score(rec):
     """v17: the pass / fail of the nine ratios from the values already in rec (also used after a manual entry)."""
-    tests = [("roce", lambda v: v >= Q_ROCE_MIN), ("roe", lambda v: v >= Q_ROE_MIN), ("de", lambda v: v <= Q_DE_MAX), ("pledge", lambda v: v <= Q_PLEDGE_MAX),
-             ("sg", lambda v: v >= Q_SALES_G_MIN), ("pg", lambda v: v >= Q_PROFIT_G_MIN), ("opm", lambda v: v >= Q_OPM_MIN), ("peg", lambda v: 0 < v <= Q_PEG_MAX), ("cr", lambda v: v >= Q_CR_MIN)]
+    tests = [("roce", lambda v: v > Q_ROCE_MIN), ("roe", lambda v: v > Q_ROE_MIN), ("de", lambda v: v < Q_DE_MAX), ("pledge", lambda v: v < Q_PLEDGE_MAX),
+             ("sg", lambda v: v > Q_SALES_G_MIN), ("pg", lambda v: v > Q_PROFIT_G_MIN), ("opm", lambda v: v > Q_OPM_MIN), ("peg", lambda v: 0 < v < Q_PEG_MAX), ("cr", lambda v: v > Q_CR_MIN)]
     known = pts = 0
     flags = {}
     for k, fn in tests:
@@ -671,8 +674,8 @@ def manual_html(sym="", msg=""):
             cur = sv.get(key) or []
             out += "<tr><td>%s</td>%s</tr>" % (_h.escape(lbl), "".join("<td><input class=n name='%s_%d' value='%s'></td>" % (key, i + 1, _h.escape(str(cur[i])) if i < len(cur) else "") for i in range(3)))
         out += "</table><table><tr><th>Ratio</th><th>Value</th><th>Rule</th></tr>"
-        rules = {"roce": ">= %g" % Q_ROCE_MIN, "roe": ">= %g" % Q_ROE_MIN, "de": "<= %g" % Q_DE_MAX, "pledge": "<= %g" % Q_PLEDGE_MAX, "sg": ">= %g" % Q_SALES_G_MIN, "pg": ">= %g" % Q_PROFIT_G_MIN,
-                 "opm": ">= %g" % Q_OPM_MIN, "peg": "0 to %g" % Q_PEG_MAX, "cr": ">= %g" % Q_CR_MIN}
+        rules = {"roce": "> %g" % Q_ROCE_MIN, "roe": "> %g" % Q_ROE_MIN, "de": "< %g" % Q_DE_MAX, "pledge": "< %g" % Q_PLEDGE_MAX, "sg": "> %g" % Q_SALES_G_MIN, "pg": "> %g" % Q_PROFIT_G_MIN,
+                 "opm": "> %g" % Q_OPM_MIN, "peg": "< %g" % Q_PEG_MAX, "cr": "> %g" % Q_CR_MIN}
         for k, lbl in MAN_RATIOS:
             v = m.get("ratios", {}).get(k)
             out += "<tr><td>%s</td><td><input class=n name='r_%s' value='%s'></td><td>%s</td></tr>" % (_h.escape(lbl), k, "" if v is None else _h.escape(str(v)), rules[k])
@@ -969,10 +972,10 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
         head = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fundamentals</title>' + css + "</head><body>"
         rule = ("The six checks of your sheet COMPANY_DETAILS_FOR_TRADING: EPS increasing, debt DEcreasing, reserve increasing, net profit increasing, promoter holding increasing, operating cash flow increasing. "
                 "The nine ratios (ROCE, ROE, debt/equity, pledge, sales growth, profit growth, operating margin, PEG, current ratio) count in the same rating: 15 checks, 1 point each, one grade = share of known checks that pass (85%+ VERY STRONG, 70%+ STRONG, 45%+ GOOD, 25%+ WEAK). "
-                "The six checks: 1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. net profit and reserve both falling = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, kept 7 days. "
+                "The six checks: 1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. net profit and reserve both falling = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, read again every weekend. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v14)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v20)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
@@ -989,9 +992,9 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
                 out += ("<table><tr><th>Market cap (Cr)</th><th>Price</th><th>Book value</th><th>PE</th><th>Reserve / debt</th></tr><tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr></table>"
                         % (_f(r.get("mcap"), 0), _f(r.get("price")), _f(r.get("bv")), _f(r.get("pe")), _f(r.get("r2d"))))
                 if r.get("q_known") is not None:
-                    _lim = [("roce", "ROCE %", ">= %g" % Q_ROCE_MIN), ("roe", "ROE %", ">= %g" % Q_ROE_MIN), ("de", "Debt / equity", "<= %g" % Q_DE_MAX), ("pledge", "Promoter pledge %", "<= %g" % Q_PLEDGE_MAX),
-                            ("sg", "Sales growth %", ">= %g" % Q_SALES_G_MIN), ("pg", "Profit growth %", ">= %g" % Q_PROFIT_G_MIN), ("opm", "Operating margin %", ">= %g" % Q_OPM_MIN),
-                            ("peg", "PEG ratio", "0 to %g" % Q_PEG_MAX), ("cr", "Current ratio", ">= %g" % Q_CR_MIN)]
+                    _lim = [("roce", "ROCE %", "> %g" % Q_ROCE_MIN), ("roe", "ROE %", "> %g" % Q_ROE_MIN), ("de", "Debt / equity", "< %g" % Q_DE_MAX), ("pledge", "Promoter pledge %", "< %g" % Q_PLEDGE_MAX),
+                            ("sg", "Sales growth %", "> %g" % Q_SALES_G_MIN), ("pg", "Profit growth %", "> %g" % Q_PROFIT_G_MIN), ("opm", "Operating margin %", "> %g" % Q_OPM_MIN),
+                            ("peg", "PEG ratio", "< %g" % Q_PEG_MAX), ("cr", "Current ratio", "> %g" % Q_CR_MIN)]
                     _fl = r.get("q_flags") or {}
                     out += "<h3>The nine ratios (%s of %s known pass; they are part of the grade above)</h3><table><tr><th>Ratio</th><th>Value</th><th>Rule</th><th>Result</th></tr>" % (r.get("q_points"), r.get("q_known"))
                     for _k, _n_, _rule in _lim:
@@ -1020,10 +1023,30 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
         if both:
             allr = [r for r in allr if (r.get("points") or 0) >= 5 and r.get("q_grade") in ("STRONG", "VERY STRONG")]
         if allr:
-            rows = "".join("<tr><td><a href='/fundamentals?sym=%s' target=_blank rel=noopener>%s</a>%s</td><td style='color:%s'>%s</td><td>%s / %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
-                           % (_h.escape(r["symbol"]), _h.escape(r["symbol"]), " *" if r.get("manual") else "", _gcol(r.get("grade")), r.get("grade", "-"), r.get("points", 0), r.get("known", 0), _f(r.get("mcap"), 0), _f(r.get("pe")),
-                              _f(r.get("prom")), _f(r.get("r2d")), _f(r.get("roce"), 1), _f(r.get("roe"), 1), _f(r.get("de")), _f(r.get("pledge"), 1), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))) for r in allr)
-            out += "<h3>Stocks checked (%d shown)</h3>" % len(allr) + "<table><tr><th>Stock</th><th>Grade</th><th>Points</th><th>Market cap Cr</th><th>PE</th><th>Promoter %%</th><th>Reserve/debt</th><th>ROCE %%</th><th>ROE %%</th><th>Debt/equity</th><th>Pledge %%</th><th>Read on</th></tr>%s</table>" % rows
+            def _six(r, tkey, good):
+                t = r.get(tkey)
+                if t is None:
+                    return "<td style='color:#666;text-align:center'>-</td>"
+                return ("<td style='color:#69f0ae;text-align:center' title='%s'>&#10003;</td>" % t) if t == good else ("<td style='color:#ff5252;text-align:center' title='%s'>&#10007;</td>" % t)
+            def _rat(r, k, nd):
+                v, ok = r.get(k), (r.get("q_flags") or {}).get(k)
+                if ok is None or v is None:
+                    return "<td style='color:#666'>-</td>"
+                return "<td style='color:%s'>%s</td>" % ("#69f0ae" if ok else "#ff5252", _f(v, nd))
+            rows = ""
+            for r in allr:
+                rows += ("<tr><td><a href='/fundamentals?sym=%s' target=_blank rel=noopener>%s</a>%s</td><td style='color:%s'>%s</td><td>%s / %s</td><td>%s</td><td>%s</td>"
+                         % (_h.escape(r["symbol"]), _h.escape(r["symbol"]), " *" if r.get("manual") else "", _gcol(r.get("grade")), r.get("grade", "-"), r.get("points", 0), r.get("known", 0), _f(r.get("mcap"), 0), _f(r.get("pe"))))
+                rows += _six(r, "eps_t", "UP") + _six(r, "debt_t", "DOWN") + _six(r, "res_t", "UP") + _six(r, "np_t", "UP") + _six(r, "prom_t", "UP") + _six(r, "ocf_t", "UP")
+                rows += (_rat(r, "roce", 1) + _rat(r, "roe", 1) + _rat(r, "de", 2) + _rat(r, "pledge", 1) + _rat(r, "sg", 1) + _rat(r, "pg", 1) + _rat(r, "opm", 1) + _rat(r, "peg", 2) + _rat(r, "cr", 2))
+                rows += "<td>%s</td></tr>" % time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))
+            out += ("<h3>Stocks checked (%d shown)</h3><div class='m'>The 15 checks, one column each. Green = passes, red = fails, grey - = unknown (not counted). "
+                    "First six: &#10003; / &#10007; for EPS, Debt (falling is good), Reserve, Net profit, Promoter holding, Operating cash flow. Next nine: the value, coloured by the rule.</div>" % len(allr))
+            out += ("<div style='overflow-x:auto'><table style='font-size:13px'><tr><th>Stock</th><th>Grade</th><th>Points</th><th>Mkt cap Cr</th><th>PE</th>"
+                    "<th title='EPS rising'>EPS<br><small>rising</small></th><th title='Debt falling'>Debt<br><small>falling</small></th><th title='Reserve rising'>Resv<br><small>rising</small></th>"
+                    "<th title='Net profit rising'>Profit<br><small>rising</small></th><th title='Promoter holding rising'>Prom<br><small>rising</small></th><th title='Operating cash flow rising'>OCF<br><small>rising</small></th>"
+                    "<th>ROCE %%<br><small>&gt;%g</small></th><th>ROE %%<br><small>&gt;%g</small></th><th>D/E<br><small>&lt;%g</small></th><th>Pledge %%<br><small>&lt;%g</small></th><th>Sales g %%<br><small>&gt;%g</small></th>"
+                    "<th>Profit g %%<br><small>&gt;%g</small></th><th>OPM %%<br><small>&gt;%g</small></th><th>PEG<br><small>&lt;%g</small></th><th>Curr ratio<br><small>&gt;%g</small></th><th>Read on</th></tr>%s</table></div>" % (Q_ROCE_MIN, Q_ROE_MIN, Q_DE_MAX, Q_PLEDGE_MAX, Q_SALES_G_MIN, Q_PROFIT_G_MIN, Q_OPM_MIN, Q_PEG_MAX, Q_CR_MIN, rows))
         return out + "</body></html>"
     except Exception as e:
         return "<p>Fundamentals page error: %s</p>" % _h.escape(str(e))
