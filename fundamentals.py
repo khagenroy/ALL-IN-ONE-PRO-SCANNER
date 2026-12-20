@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v26 (20 Dec 2026) = v25 + WARNING LINE for a very high promoter pledge (Q_PLEDGE_WARN = 30 %, top of file): red line on the stock page, red '! pledge X%' beside the grade in the list, 'warning' column in the CSV, 'WARNING:' text in the alert tags. The grade is NOT changed (Khagen: 'a warning line though it is strong').
+# VERSION: fundamentals v27 (20 Dec 2026) = v26 + NEW-DATA ALERT (Khagen: 'I need alert when the scanner get some new data because then I know something may have to be put manually'): at the end of the Saturday/Sunday read ONE alert (phone, Telegram and the /alerts page, through early_follow.relay_alert) lists the stocks whose NEW data was found this week in ANY of the 15 points (a trend mark changed or newly read, a ratio newly read or its pass/fail flipped, a new quarter, a changed promoter holding) - and marks the ones where you typed numbers by hand (check them). The same list is shown in a box on /fundamentals. Alert only: no order, no change to the swing pages, no change to the grade.
+# (older) VERSION: fundamentals v26 (20 Dec 2026) = v25 + WARNING LINE for a very high promoter pledge (Q_PLEDGE_WARN = 30 %, top of file): red line on the stock page, red '! pledge X%' beside the grade in the list, 'warning' column in the CSV, 'WARNING:' text in the alert tags. The grade is NOT changed (Khagen: 'a warning line though it is strong').
 # (older) VERSION: fundamentals v25 (20 Dec 2026) = v24 + FIX symbols with & (GVT&D, M&M, J&KBANK...): the links were not encoded, so ?sym=GVT&D opened / SAVED the stock 'GVT' (Khagen: pledge saved but not shown in the list). Links are encoded now and old links are put together again.
 # (older) VERSION: fundamentals v24 (20 Dec 2026) = v23 + TYPED NUMBERS ONLY FILL GAPS: at every weekend re-read, a field the scanner can now read by itself (3 quarters / 3 half-years for the six checks, any value for the ratios and market data) keeps the AUTOMATIC value and the number you typed for it is dropped from the manual file (Khagen: 'if later the scanner can read it automatically, why do I need to type'). Fields still missing keep your typed number.
 # (older) VERSION: fundamentals v23 (20 Dec 2026) = v22 + the header row of the stock list is FROZEN (stays on top while you scroll the list; the list scrolls inside its own box, 80% of the screen height). The page's How-to-use box comes from page_help.py.
@@ -415,6 +416,11 @@ def fetch(sym):
         except Exception as e:
             qinc = qbal = qcf = None
             rec["src"]["yahoo quarterly"] = "failed: %s" % str(e)[:60]
+        try:
+            _qc = [c for c in getattr(qinc, "columns", [])]
+            rec["lq"] = max(_qc).strftime("%Y-%m-%d") if _qc else None            # v27: date of the newest quarter Yahoo has (to notice a NEW quarter)
+        except Exception:
+            rec["lq"] = None
         EPSN, NIN = ["Diluted EPS", "Basic EPS"], ["Net Income", "Net Income Common Stockholders"]
         SHN = ["Diluted Average Shares", "Basic Average Shares"]
         BSH = ["Share Issued", "Ordinary Shares Number", "Capital Stock"]
@@ -912,6 +918,54 @@ def _fresh(r):
     return bool(r) and time.time() - r.get("t", 0) < TTL_DAYS * 86400 and r.get("known", 0) >= 1 and r.get("basis") and r.get("q_known") is not None
 
 
+def _newdata(old, new):
+    """v27: what is NEW in a freshly read record compared with the one saved before, over ALL 15 checks (a text, or '' when nothing new).
+    Six checks: the trend mark changed (e.g. EPS UP -> DOWN) or was unknown and is now read.
+    Nine ratios: a value that was missing and is now read, or the pass / fail flipped (a small move of the number alone is not news).
+    Also: a new quarter, a changed promoter holding."""
+    try:
+        if not old or not new or "lq" not in old:                                   # a record saved before v27 is only the starting point (no flood of alerts at the first read)
+            return ""
+        out = []
+        if new.get("lq") and old.get("lq") and new["lq"] > old["lq"]:
+            out.append("new quarter %s" % new["lq"])
+        for k, nm in (("eps_t", "EPS"), ("debt_t", "Debt"), ("res_t", "Reserve"), ("np_t", "Net profit"), ("prom_t", "Promoter"), ("ocf_t", "Op. cash flow")):
+            o, n = old.get(k), new.get(k)
+            if n is not None and n != o:
+                out.append("%s %s -> %s" % (nm, o or "unknown", n))
+        tests = {"roce": ("ROCE", lambda v: v > Q_ROCE_MIN), "roe": ("ROE", lambda v: v > Q_ROE_MIN), "de": ("Debt/equity", lambda v: v < Q_DE_MAX),
+                 "pledge": ("Pledge", lambda v: v < Q_PLEDGE_MAX), "sg": ("Sales growth", lambda v: v > Q_SALES_G_MIN), "pg": ("Profit growth", lambda v: v > Q_PROFIT_G_MIN),
+                 "opm": ("Op. margin", lambda v: v > Q_OPM_MIN), "peg": ("PEG", lambda v: 0 < v < Q_PEG_MAX), "cr": ("Current ratio", lambda v: v > Q_CR_MIN)}
+        for k, (nm, fn) in tests.items():
+            o, n = _num(old.get(k)), _num(new.get(k))
+            if n is None:
+                continue
+            if o is None:
+                out.append("%s now read: %s" % (nm, round(n, 1)))
+            elif fn(o) != fn(n):
+                out.append("%s %s -> %s (%s)" % (nm, round(o, 1), round(n, 1), "now passes" if fn(n) else "now fails"))
+        if new.get("prom") is not None and old.get("prom") is not None and abs(new["prom"] - old["prom"]) >= 0.05:
+            out.append("promoter %.1f -> %.1f%%" % (old["prom"], new["prom"]))
+        return ", ".join(out)
+    except Exception:
+        return ""
+
+
+def _newdata_alert(items):
+    """v27: ONE alert with the list (phone + Telegram + /alerts page). Never raises."""
+    try:
+        if not items:
+            return
+        lines = []
+        for sym, what, typed in items[:40]:
+            lines.append("%s: %s%s" % (sym, what, "  [you typed numbers here - check]" if typed else ""))
+        more = "\n+%d more on /fundamentals" % (len(items) - 40) if len(items) > 40 else ""
+        import early_follow
+        early_follow.relay_alert("FUNDAMENTALS", "New data found for %d stocks" % len(items), "\n".join(lines) + more + "\nOpen /fundamentals to check or type the numbers.", "default")
+    except Exception as e:
+        log.warning("fundamentals new-data alert failed: %s", e)
+
+
 def _all_worker():
     """Reads every stock that has no fresh record. Pauses outside Saturday/Sunday and carries on the next weekend day; saves every 10 stocks."""
     if _all["running"]:
@@ -928,6 +982,7 @@ def _all_worker():
         _state_save(st)
         data = _load()
         pend = {}                                                                   # read but not yet written to the disk
+        newd = []                                                                   # v27: (symbol, what is new, typed by hand)
         retry = []
         def _have(x):
             return pend.get(x) or data.get(x)
@@ -955,12 +1010,26 @@ def _all_worker():
                     retry.append(s_)
                     time.sleep(ALL_BACKOFF_SEC)
                     continue
+                try:
+                    _w = _newdata(_have(s_), rec)
+                    if _w:
+                        newd.append((s_, _w, any(str(v).startswith("manual") for v in (rec.get("basis") or {}).values())))
+                except Exception:
+                    pass
                 pend[s_] = rec
                 if len(pend) >= 10:
                     _flush()
                 _all["done"] = len(data) + len(pend)
                 time.sleep(ALL_PAUSE_SEC)
         _flush()
+        try:
+            st = _state_load()
+            st["newdata"] = [list(x) for x in newd][:300]
+            st["newdata_at"] = _ist().strftime("%d-%m-%Y %H:%M")
+            _state_save(st)
+        except Exception:
+            pass
+        _newdata_alert(newd)
         done = sum(1 for x in syms if x in data)
         _all["done"], _all["failed"] = done, len(syms) - done
         st.update(finished=_ist().strftime("%d-%m-%Y %H:%M"), done=done, failed=len(syms) - done)
@@ -1100,6 +1169,13 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
         _day = time.strftime("%d-%m-%Y", time.gmtime(time.time() + 19800))
         out += ("<div class='m'><b>All-stocks check (Saturday and Sunday only; each stock is read again when its record is older than %d days):</b> %s. Stocks saved: %d%s. "
                 "<a href='/fundamentals.csv' target=_blank rel=noopener>Download CSV (fundamentals_%s.csv)</a></div>" % (TTL_DAYS, _h.escape(str(_stat)), _n, (" of about %d" % _tot) if _tot else "", _day))
+        try:
+            _nd = _st.get("newdata") or []
+            if _nd:
+                out += ("<div class='m' style='background:#fff7e0;color:#222;border:1px solid #e0b000;padding:6px'><b>New data found at the last read (%s) - %d stocks:</b> " % (_h.escape(str(_st.get("newdata_at", ""))), len(_nd))
+                        + " &middot; ".join("<a style='color:#0645ad' href='/fundamentals?sym=%s' target=_blank rel=noopener>%s</a> (%s)%s" % (_q(x[0], safe=""), _h.escape(x[0]), _h.escape(x[1]), " <b>*typed</b>" if x[2] else "") for x in _nd[:60]) + (" ..." if len(_nd) > 60 else "") + "</div>")
+        except Exception:
+            pass
         out += ("<div class='m'>Show: <a href='/fundamentals'>all</a> &middot; <a href='/fundamentals?grade=VERY+STRONG'>VERY STRONG</a> &middot; <a href='/fundamentals?grade=STRONG'>STRONG</a> &middot; "
                 "<a href='/fundamentals?min=12'>12 points or more</a> &middot; <a href='/fundamentals?min=10'>10 or more</a> &middot; <a href='/fundamentals?grade=UNKNOWN'>UNKNOWN</a></div>")
         allr = sorted(_d.values(), key=lambda r: (-(r.get("points") or 0), -(r.get("mcap") or 0), r["symbol"]))
