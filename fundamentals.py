@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v24 (20 Dec 2026) = v23 + TYPED NUMBERS ONLY FILL GAPS: at every weekend re-read, a field the scanner can now read by itself (3 quarters / 3 half-years for the six checks, any value for the ratios and market data) keeps the AUTOMATIC value and the number you typed for it is dropped from the manual file (Khagen: 'if later the scanner can read it automatically, why do I need to type'). Fields still missing keep your typed number.
+# VERSION: fundamentals v25 (20 Dec 2026) = v24 + FIX symbols with & (GVT&D, M&M, J&KBANK...): the links were not encoded, so ?sym=GVT&D opened / SAVED the stock 'GVT' (Khagen: pledge saved but not shown in the list). Links are encoded now and old links are put together again.
+# (older) VERSION: fundamentals v24 (20 Dec 2026) = v23 + TYPED NUMBERS ONLY FILL GAPS: at every weekend re-read, a field the scanner can now read by itself (3 quarters / 3 half-years for the six checks, any value for the ratios and market data) keeps the AUTOMATIC value and the number you typed for it is dropped from the manual file (Khagen: 'if later the scanner can read it automatically, why do I need to type'). Fields still missing keep your typed number.
 # (older) VERSION: fundamentals v23 (20 Dec 2026) = v22 + the header row of the stock list is FROZEN (stays on top while you scroll the list; the list scrolls inside its own box, 80% of the screen height). The page's How-to-use box comes from page_help.py.
 # (older) VERSION: fundamentals v22 (20 Dec 2026) = v21 + DEBT counts when NOT RISING (falling or flat) and PROMOTER HOLDING counts when NOT FALLING (rising or flat) (Khagen: 'means if not raising it is a good sign ... same for promoter holding'). A series with no step in the wrong direction is 'FLAT' = 1 point for these two checks only. Applies to the automatic reads and to numbers typed on the manual page.
 # (older) VERSION: fundamentals v21 (20 Dec 2026) = v20 + the six check columns show a third mark: amber ~ when the trend is flat or up-and-down (SAME / MIXED): no point, but not going the wrong way; a red cross now means really the wrong way (debt rising, the others falling). Points and grade are NOT changed.
@@ -49,6 +50,7 @@ import json
 import time
 import logging
 import threading
+from urllib.parse import quote as _q
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -712,6 +714,15 @@ def manual_remove(sym):
     return "removed manual data of %s%s" % (sym, (": now %s %s/%s" % (rec.get("grade"), rec.get("points"), rec.get("known"))) if rec else "")
 
 
+def _sym_arg(req):
+    """v25: the symbol of the page address. A symbol with & (GVT&D, M&M, J&KBANK ...) written as ?sym=GVT&D (old links without encoding) is put together again."""
+    s = (req.values.get("sym") or "").strip()
+    for k, v in req.args.items():
+        if v == "" and k not in ("sym", "grade", "min", "q", "both", "msg", "run"):
+            s += "&" + k
+    return s.strip().upper()
+
+
 def manual_html(sym="", msg=""):
     import html as _h
     sym = (sym or "").strip().upper()
@@ -749,7 +760,7 @@ def manual_html(sym="", msg=""):
     allm = _man_load()
     if allm:
         out += "<h3>Stocks with manual numbers</h3><table><tr><th>Stock</th><th>Entered</th></tr>%s</table>" % "".join(
-            "<tr><td><a href='/fundamentals/manual?sym=%s'>%s</a></td><td>%s</td></tr>" % (_h.escape(k), _h.escape(k), _h.escape(str(v.get("date", "-")))) for k, v in sorted(allm.items()))
+            "<tr><td><a href='/fundamentals/manual?sym=%s'>%s</a></td><td>%s</td></tr>" % (_q(k, safe=''), _h.escape(k), _h.escape(str(v.get("date", "-")))) for k, v in sorted(allm.items()))
     return out + "</body></html>"
 
 
@@ -1037,7 +1048,7 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
                 "The six checks: 1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. net profit and reserve both falling = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, read again every weekend. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v24)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v25)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
@@ -1063,7 +1074,7 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
                         _ok = _fl.get(_k)
                         out += "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (_n_, _f(r.get(_k)), _rule, "<span style='color:#888'>unknown</span>" if _ok is None else ("<span style='color:#69f0ae'>pass</span>" if _ok else "<span style='color:#ff5252'>fail</span>"))
                     out += "</table>"
-                out += "<div class='m'><a href='/fundamentals/manual?sym=%s' target=_blank rel=noopener>type or correct the numbers of %s yourself</a>%s</div>" % (_h.escape(r["symbol"]), _h.escape(r["symbol"]), " &middot; <b>this stock has manual numbers</b>" if r.get("manual") else "")
+                out += "<div class='m'><a href='/fundamentals/manual?sym=%s' target=_blank rel=noopener>type or correct the numbers of %s yourself</a>%s</div>" % (_q(r["symbol"], safe=''), _h.escape(r["symbol"]), " &middot; <b>this stock has manual numbers</b>" if r.get("manual") else "")
                 out += "<div class='m'>Sources: " + "; ".join("%s: %s" % (_h.escape(k), _h.escape(str(v))) for k, v in r["src"].items()) + "</div>"
         _d = _load()
         _st = _state_load()
@@ -1102,7 +1113,7 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
             rows = ""
             for r in allr:
                 rows += ("<tr><td><a href='/fundamentals?sym=%s' target=_blank rel=noopener>%s</a>%s</td><td style='color:%s'>%s</td><td>%s / %s</td><td>%s</td><td>%s</td>"
-                         % (_h.escape(r["symbol"]), _h.escape(r["symbol"]), " *" if r.get("manual") else "", _gcol(r.get("grade")), r.get("grade", "-"), r.get("points", 0), r.get("known", 0), _f(r.get("mcap"), 0), _f(r.get("pe"))))
+                         % (_q(r["symbol"], safe=''), _h.escape(r["symbol"]), " *" if r.get("manual") else "", _gcol(r.get("grade")), r.get("grade", "-"), r.get("points", 0), r.get("known", 0), _f(r.get("mcap"), 0), _f(r.get("pe"))))
                 rows += _six(r, "eps_t", "UP") + _six(r, "debt_t", "DOWN") + _six(r, "res_t", "UP") + _six(r, "np_t", "UP") + _six(r, "prom_t", "UP") + _six(r, "ocf_t", "UP")
                 rows += (_rat(r, "roce", 1) + _rat(r, "roe", 1) + _rat(r, "de", 2) + _rat(r, "pledge", 1) + _rat(r, "sg", 1) + _rat(r, "pg", 1) + _rat(r, "opm", 1) + _rat(r, "peg", 2) + _rat(r, "cr", 2))
                 rows += "<td>%s</td></tr>" % time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))
@@ -1193,7 +1204,7 @@ def install(app=None):
                     m = int(request.args.get("min")) if request.args.get("min") else None
                 except Exception:
                     m = None
-                return page_html((request.args.get("sym") or "").strip().upper() or None, g, m, (request.args.get("q") or "").strip().upper() or None, bool(request.args.get("both")))
+                return page_html(_sym_arg(request) or None, g, m, (request.args.get("q") or "").strip().upper() or None, bool(request.args.get("both")))
             def _csv():
                 fn = "fundamentals_%s.csv" % time.strftime("%d-%m-%Y", time.gmtime(time.time() + 19800))
                 return Response(csv_text(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=" + fn})
@@ -1205,7 +1216,7 @@ def install(app=None):
                 if not _admin_only():
                     return Response("Manual data entry is for the admin login only.", status=403)
                 msg = ""
-                sym = (request.values.get("sym") or "").strip().upper()
+                sym = _sym_arg(request)
                 if request.method == "POST":
                     try:
                         if request.form.get("remove"):
@@ -1218,7 +1229,7 @@ def install(app=None):
                 return manual_html(sym, msg)
             app.add_url_rule("/fundamentals.csv", "fundamentals_csv", _csv)
             app.add_url_rule("/fundamentals/manual", "fundamentals_manual", _manual, methods=["GET", "POST"])
-            app.add_url_rule("/fundamentals/probe", "fundamentals_probe", lambda: probe_html((request.args.get("sym") or "HFCL")))
+            app.add_url_rule("/fundamentals/probe", "fundamentals_probe", lambda: probe_html(_sym_arg(request) or "HFCL"))
             threading.Thread(target=_all_kick_loop, name="fundamentals_all_kick", daemon=True).start()          # v11: weekend all-stocks check
     except Exception as e:
         log.warning("fundamentals install failed: %s", e)

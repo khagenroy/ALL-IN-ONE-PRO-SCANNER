@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# VERSION: page_help v3 (20 Dec 2026, /spurt_daily and /spurts_retrace_daily tables included) = v2 + a FUNDAMENTALS column (grade + points, link to /fundamentals) added to the stock tables of the swing / daily pages listed in FUND_PAGES (named by Khagen 20 Dec 2026: 'connect the rating to those pages'). Read-only: it only reads the saved records of /fundamentals, it never starts a data read.
+# VERSION: page_help v3.1 (20 Dec 2026, symbol links with & encoded; /spurt_daily and /spurts_retrace_daily tables included) = v2 + a FUNDAMENTALS column (grade + points, link to /fundamentals) added to the stock tables of the swing / daily pages listed in FUND_PAGES (named by Khagen 20 Dec 2026: 'connect the rating to those pages'). Read-only: it only reads the saved records of /fundamentals, it never starts a data read.
 # (older) VERSION: page_help v2 (20 Dec 2026) = v1 + the box is OPEN when the page opens (click its title line to wrap / fold it)
 # (older) VERSION: page_help v1 (20 Dec 2026)
 """page_help.py - a "How to use this page / how to get the best result" box on every scanner page (asked by Khagen 20 Dec 2026).
@@ -15,6 +15,7 @@ Add to app.py (at the end, just before  auth_gate.add_menu(app) ):
 """
 import re
 from html import escape
+from urllib.parse import quote as _quote
 
 # address: (RESULT, USE, BEST)
 HELP = {
@@ -420,7 +421,7 @@ def _fund_cell(sym, db):
         return "<td style='color:#888;white-space:nowrap' title='not read yet - the weekend check reads every stock'>-</td>"
     g = r.get("grade", "-")
     return ("<td style='white-space:nowrap'><a href='/fundamentals?sym=%s' target='_blank' rel='noopener' style='color:%s;text-decoration:none'><b>%s</b> %s/%s</a></td>"
-            % (escape(sym), _COL.get(g, "#aaa"), escape("unknown" if g == "UNKNOWN" else g), r.get("points", 0), r.get("known", 0)))
+            % (_quote(sym, safe=''), _COL.get(g, "#aaa"), escape("unknown" if g == "UNKNOWN" else g), r.get("points", 0), r.get("known", 0)))
 
 
 def _add_fund_column(html, db):
