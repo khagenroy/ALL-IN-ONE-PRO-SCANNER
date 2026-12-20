@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v20 (20 Dec 2026) = v19 but the nine ratio rules are written plainly in the headers (ROCE >15, pledge <10, PEG <1.5 ...) and are now STRICT (above / below the limit, not equal) so the header tells exactly what passes. Nothing else changed.
+# VERSION: fundamentals v23 (20 Dec 2026) = v22 + the header row of the stock list is FROZEN (stays on top while you scroll the list; the list scrolls inside its own box, 80% of the screen height). The page's How-to-use box comes from page_help.py.
+# (older) VERSION: fundamentals v22 (20 Dec 2026) = v21 + DEBT counts when NOT RISING (falling or flat) and PROMOTER HOLDING counts when NOT FALLING (rising or flat) (Khagen: 'means if not raising it is a good sign ... same for promoter holding'). A series with no step in the wrong direction is 'FLAT' = 1 point for these two checks only. Applies to the automatic reads and to numbers typed on the manual page.
+# (older) VERSION: fundamentals v21 (20 Dec 2026) = v20 + the six check columns show a third mark: amber ~ when the trend is flat or up-and-down (SAME / MIXED): no point, but not going the wrong way; a red cross now means really the wrong way (debt rising, the others falling). Points and grade are NOT changed.
+# (older) VERSION: fundamentals v20 (20 Dec 2026) = v19 but the nine ratio rules are written plainly in the headers (ROCE >15, pledge <10, PEG <1.5 ...) and are now STRICT (above / below the limit, not equal) so the header tells exactly what passes. Nothing else changed.
 # (older) VERSION: fundamentals v19 (20 Dec 2026) = v18 + each column header of the list shows its pass rule (rising / falling / >= 15 ...), read from the limits at the top of the file. Nothing else changed.
 # (older) VERSION: fundamentals v18 (20 Dec 2026) = v17 + the stock LIST shows all 15 checks, one column each (Khagen: 'can we list all 15 point here'): six check marks (tick / cross / dash) and the nine ratio values coloured green / red / grey by their rule. Nothing else changed.
 # (older) VERSION: fundamentals v17 (20 Dec 2026) = v16 + MANUAL DATA (Khagen: 'make the manual version also so that I can input the data when required'): admin-only page /fundamentals/manual?sym=XXX where you type the last 3 quarters of EPS, net profit, debt, reserve, operating cash flow, promoter % and/or the nine ratios (and market cap / price / PE) for a stock; a blank box keeps the automatic value. The trends use the SAME rules as the automatic ones, the stock is re-graded at once, and the weekend refresh never overwrites your numbers (they are put back on top of every automatic read). Saved in results/fundamentals_manual.json on the disk. Remove button per stock. Marked 'manual' on the page and in the CSV.
@@ -152,16 +155,29 @@ def _series_trend(vals, same_fn=None):
     return None
 
 
-def _metric(qd, ad):
+def _series_trend_ok(vals, wrong, same_fn=None):
+    """v22: like _series_trend, but a flat or up-and-down series in which NO step goes the wrong way is 'FLAT' (counts as good for debt and promoter holding).
+    wrong = the bad step: 'UP' for debt, 'DOWN' for promoter holding."""
+    same_fn = same_fn or (lambda new, old: _trend(new, old))
+    t = _series_trend(vals, same_fn)
+    if t in ("MIXED", "SAME") and len(vals) >= 2:
+        steps = [same_fn(vals[i], vals[i + 1]) for i in range(min(len(vals), 3) - 1)]
+        if wrong not in steps:
+            return "FLAT"
+    return t
+
+
+def _metric(qd, ad, wrong=None):
     """(latest value, trend, basis) from the quarterly dict when it has 3 values, else from the yearly dict (2 values)."""
     qv = _vals(qd, 3)
+    _st = (lambda v: _series_trend_ok(v, wrong)) if wrong else _series_trend
     if len(qv) >= 3:
-        return qv[0], _series_trend(qv), "3 qtrs"
+        return qv[0], _st(qv), "3 qtrs"
     av = _vals(ad, 3)
     if len(av) >= 3:
-        return av[0], _series_trend(av), "3 yrs"
+        return av[0], _st(av), "3 yrs"
     if len(av) == 2:
-        return av[0], _series_trend(av), "2 yrs"
+        return av[0], _st(av), "2 yrs"
     return (av[0] if av else None), None, "-"
 
 
@@ -421,7 +437,7 @@ def fetch(sym):
             eq_, ea_ = _ratio(nq, hq), _ratio(na, ha)
             rec["src"]["EPS"] = "worked out: net profit / shares"
         _e, eps_t, basis["eps"] = _metric(eq_, ea_)
-        dv, debt_t, basis["debt"] = _metric(*both(["Total Debt"], qbal, bal))
+        dv, debt_t, basis["debt"] = _metric(*both(["Total Debt"], qbal, bal), wrong="UP")
         rq, ra = both(RESN, qbal, bal)
         if not rq and not ra:
             rq, ra = both(EQN, qbal, bal)
@@ -457,7 +473,7 @@ def fetch(sym):
     rec["pledge"] = _PLEDGE_SEEN.pop(sym, None)
     rec["src"]["promoter"] = note
     rec["prom"] = pv[0] if pv else None
-    rec["prom_t"] = _series_trend(pv, lambda new, old: None if new is None or old is None else ("SAME" if abs(new - old) < PROMOTER_SAME_PP else ("UP" if new > old else "DOWN")))
+    rec["prom_t"] = _series_trend_ok(pv, "DOWN", lambda new, old: None if new is None or old is None else ("SAME" if abs(new - old) < PROMOTER_SAME_PP else ("UP" if new > old else "DOWN")))
     rec.setdefault("basis", {})["prom"] = "3 qtrs" if len(pv) >= 3 else ("2 qtrs" if len(pv) == 2 else "-")
     if rec.get("prom") is None and info.get("heldPercentInsiders") is not None:           # fallback: today's insider % (no trend)
         rec["prom"] = round(float(info["heldPercentInsiders"]) * 100.0, 2)
@@ -568,7 +584,9 @@ def _apply_manual_six(rec):
         if len(vals) < 2:
             continue
         if key == "prom":
-            rec[tkey] = _series_trend(vals, lambda new, old: None if new is None or old is None else ("SAME" if abs(new - old) < PROMOTER_SAME_PP else ("UP" if new > old else "DOWN")))
+            rec[tkey] = _series_trend_ok(vals, "DOWN", lambda new, old: None if new is None or old is None else ("SAME" if abs(new - old) < PROMOTER_SAME_PP else ("UP" if new > old else "DOWN")))
+        elif key == "debt":
+            rec[tkey] = _series_trend_ok(vals, "UP")
         else:
             rec[tkey] = _series_trend(vals)
         if vkey:
@@ -697,7 +715,7 @@ def grade(rec):
     """Adds r2d, points, known, grade to rec (in place) and returns rec."""
     d, res = rec.get("debt"), rec.get("reserve")
     rec["r2d"] = round(res / d, 2) if (d not in (None, 0) and res is not None) else None
-    checks = [rec.get("eps_t") == "UP", rec.get("debt_t") == "DOWN", rec.get("res_t") == "UP", rec.get("np_t") == "UP", rec.get("prom_t") == "UP", rec.get("ocf_t") == "UP"]
+    checks = [rec.get("eps_t") == "UP", rec.get("debt_t") in ("DOWN", "FLAT"), rec.get("res_t") == "UP", rec.get("np_t") == "UP", rec.get("prom_t") in ("UP", "FLAT"), rec.get("ocf_t") == "UP"]
     keys = ["eps_t", "debt_t", "res_t", "np_t", "prom_t", "ocf_t"]
     k6 = sum(1 for k in keys if rec.get(k) is not None)
     p6 = sum(1 for c in checks if c)
@@ -943,6 +961,8 @@ def csv_text():
 def _arrow(t, good):
     if t is None:
         return "<span style='color:#888'>-</span>"
+    if t == "FLAT":
+        return "<span style='color:#3ddc84'>flat (not the wrong way)</span>"
     if t == "SAME":
         return "<span style='color:#aaa'>same</span>"
     if t == "MIXED":
@@ -968,14 +988,14 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
     import html as _h
     try:
         css = ("<style>body{font-family:Arial,sans-serif;margin:12px;background:#0f1218;color:#e6e9ef}table{border-collapse:collapse;margin-bottom:22px}th,td{border:1px solid #2a3140;padding:6px 8px;"
-               "font-size:14px;text-align:right}th{background:#1b2230}td:nth-child(1){text-align:left}.m{color:#aab;font-size:13px;margin:6px 0 12px}a{color:#6cb6ff}input,button{padding:6px 10px;font-size:14px}</style>")
+               "font-size:14px;text-align:right}th{background:#1b2230}div.fl th{position:sticky;top:0;z-index:3;box-shadow:0 1px 0 #3a4558}td:nth-child(1){text-align:left}.m{color:#aab;font-size:13px;margin:6px 0 12px}a{color:#6cb6ff}input,button{padding:6px 10px;font-size:14px}</style>")
         head = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fundamentals</title>' + css + "</head><body>"
-        rule = ("The six checks of your sheet COMPANY_DETAILS_FOR_TRADING: EPS increasing, debt DEcreasing, reserve increasing, net profit increasing, promoter holding increasing, operating cash flow increasing. "
+        rule = ("The six checks of your sheet COMPANY_DETAILS_FOR_TRADING: EPS increasing, debt not rising (falling or flat), reserve increasing, net profit increasing, promoter holding not falling (rising or flat), operating cash flow increasing. "
                 "The nine ratios (ROCE, ROE, debt/equity, pledge, sales growth, profit growth, operating margin, PEG, current ratio) count in the same rating: 15 checks, 1 point each, one grade = share of known checks that pass (85%+ VERY STRONG, 70%+ STRONG, 45%+ GOOD, 25%+ WEAK). "
                 "The six checks: 1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. net profit and reserve both falling = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, read again every weekend. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v20)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v23)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
@@ -1027,7 +1047,11 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
                 t = r.get(tkey)
                 if t is None:
                     return "<td style='color:#666;text-align:center'>-</td>"
-                return ("<td style='color:#69f0ae;text-align:center' title='%s'>&#10003;</td>" % t) if t == good else ("<td style='color:#ff5252;text-align:center' title='%s'>&#10007;</td>" % t)
+                if t == good or t == "FLAT":                                                   # v22: FLAT = debt / promoter holding not going the wrong way = good
+                    return "<td style='color:#69f0ae;text-align:center' title='%s'>&#10003;</td>" % t
+                if t in ("SAME", "MIXED"):                                                    # v21: no point, but NOT going the wrong way (flat / up and down)
+                    return "<td style='color:#ffb300;text-align:center' title='%s: no clear trend, but not moving the wrong way - no point'>~</td>" % t
+                return "<td style='color:#ff5252;text-align:center' title='%s'>&#10007;</td>" % t
             def _rat(r, k, nd):
                 v, ok = r.get(k), (r.get("q_flags") or {}).get(k)
                 if ok is None or v is None:
@@ -1041,10 +1065,10 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
                 rows += (_rat(r, "roce", 1) + _rat(r, "roe", 1) + _rat(r, "de", 2) + _rat(r, "pledge", 1) + _rat(r, "sg", 1) + _rat(r, "pg", 1) + _rat(r, "opm", 1) + _rat(r, "peg", 2) + _rat(r, "cr", 2))
                 rows += "<td>%s</td></tr>" % time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))
             out += ("<h3>Stocks checked (%d shown)</h3><div class='m'>The 15 checks, one column each. Green = passes, red = fails, grey - = unknown (not counted). "
-                    "First six: &#10003; / &#10007; for EPS, Debt (falling is good), Reserve, Net profit, Promoter holding, Operating cash flow. Next nine: the value, coloured by the rule.</div>" % len(allr))
-            out += ("<div style='overflow-x:auto'><table style='font-size:13px'><tr><th>Stock</th><th>Grade</th><th>Points</th><th>Mkt cap Cr</th><th>PE</th>"
-                    "<th title='EPS rising'>EPS<br><small>rising</small></th><th title='Debt falling'>Debt<br><small>falling</small></th><th title='Reserve rising'>Resv<br><small>rising</small></th>"
-                    "<th title='Net profit rising'>Profit<br><small>rising</small></th><th title='Promoter holding rising'>Prom<br><small>rising</small></th><th title='Operating cash flow rising'>OCF<br><small>rising</small></th>"
+                    "First six (EPS, Debt, Reserve, Net profit, Promoter holding, Operating cash flow): &#10003; = moving the right way (1 point; for debt also flat = not rising, for promoter holding also flat = not falling), <span style='color:#ffb300'>~</span> = flat or up-and-down, not the wrong way (no point), &#10007; = moving the wrong way (debt rising, the others falling). Next nine: the value, coloured by the rule.</div>" % len(allr))
+            out += ("<div class=fl style='overflow:auto;max-height:80vh'><table style='font-size:13px;margin-bottom:0'><tr><th>Stock</th><th>Grade</th><th>Points</th><th>Mkt cap Cr</th><th>PE</th>"
+                    "<th title='EPS rising'>EPS<br><small>rising</small></th><th title='Debt falling or flat (not rising)'>Debt<br><small>not rising</small></th><th title='Reserve rising'>Resv<br><small>rising</small></th>"
+                    "<th title='Net profit rising'>Profit<br><small>rising</small></th><th title='Promoter holding rising or flat (not falling)'>Prom<br><small>not falling</small></th><th title='Operating cash flow rising'>OCF<br><small>rising</small></th>"
                     "<th>ROCE %%<br><small>&gt;%g</small></th><th>ROE %%<br><small>&gt;%g</small></th><th>D/E<br><small>&lt;%g</small></th><th>Pledge %%<br><small>&lt;%g</small></th><th>Sales g %%<br><small>&gt;%g</small></th>"
                     "<th>Profit g %%<br><small>&gt;%g</small></th><th>OPM %%<br><small>&gt;%g</small></th><th>PEG<br><small>&lt;%g</small></th><th>Curr ratio<br><small>&gt;%g</small></th><th>Read on</th></tr>%s</table></div>" % (Q_ROCE_MIN, Q_ROE_MIN, Q_DE_MAX, Q_PLEDGE_MAX, Q_SALES_G_MIN, Q_PROFIT_G_MIN, Q_OPM_MIN, Q_PEG_MAX, Q_CR_MIN, rows))
         return out + "</body></html>"
@@ -1111,6 +1135,13 @@ def probe_html(sym):
 
 
 def install(app=None):
+    try:                                                    # v23: the "How to use this page / best result" box on every scanner page (page_help.py, upload it too); a failure here never stops the scanner
+        if app is not None and not app.config.get("PAGE_HELP_ON"):
+            import page_help
+            page_help.install(app)
+            app.config["PAGE_HELP_ON"] = True
+    except Exception as _ph:
+        log.warning("page_help not started: %s", _ph)
     try:
         if app is not None and not any(r.rule == "/fundamentals" for r in app.url_map.iter_rules()):
             from flask import request, Response
