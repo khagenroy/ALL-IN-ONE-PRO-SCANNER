@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v25 (20 Dec 2026) = v24 + FIX symbols with & (GVT&D, M&M, J&KBANK...): the links were not encoded, so ?sym=GVT&D opened / SAVED the stock 'GVT' (Khagen: pledge saved but not shown in the list). Links are encoded now and old links are put together again.
+# VERSION: fundamentals v26 (20 Dec 2026) = v25 + WARNING LINE for a very high promoter pledge (Q_PLEDGE_WARN = 30 %, top of file): red line on the stock page, red '! pledge X%' beside the grade in the list, 'warning' column in the CSV, 'WARNING:' text in the alert tags. The grade is NOT changed (Khagen: 'a warning line though it is strong').
+# (older) VERSION: fundamentals v25 (20 Dec 2026) = v24 + FIX symbols with & (GVT&D, M&M, J&KBANK...): the links were not encoded, so ?sym=GVT&D opened / SAVED the stock 'GVT' (Khagen: pledge saved but not shown in the list). Links are encoded now and old links are put together again.
 # (older) VERSION: fundamentals v24 (20 Dec 2026) = v23 + TYPED NUMBERS ONLY FILL GAPS: at every weekend re-read, a field the scanner can now read by itself (3 quarters / 3 half-years for the six checks, any value for the ratios and market data) keeps the AUTOMATIC value and the number you typed for it is dropped from the manual file (Khagen: 'if later the scanner can read it automatically, why do I need to type'). Fields still missing keep your typed number.
 # (older) VERSION: fundamentals v23 (20 Dec 2026) = v22 + the header row of the stock list is FROZEN (stays on top while you scroll the list; the list scrolls inside its own box, 80% of the screen height). The page's How-to-use box comes from page_help.py.
 # (older) VERSION: fundamentals v22 (20 Dec 2026) = v21 + DEBT counts when NOT RISING (falling or flat) and PROMOTER HOLDING counts when NOT FALLING (rising or flat) (Khagen: 'means if not raising it is a good sign ... same for promoter holding'). A series with no step in the wrong direction is 'FLAT' = 1 point for these two checks only. Applies to the automatic reads and to numbers typed on the manual page.
@@ -62,6 +63,7 @@ TTL_DAYS = 6                       # v16: 6 days - every weekend all stocks are 
 Q_ROCE_MIN = 15.0                  # return on capital employed %, at least
 Q_ROE_MIN = 15.0                   # return on equity %, at least
 Q_DE_MAX = 1.0                     # debt / equity, at most
+Q_PLEDGE_WARN = 30.0                # v26: promoter pledge % at or above this = a red WARNING line next to the grade (the grade itself is not changed)
 Q_PLEDGE_MAX = 10.0                # promoter pledged % of promoter shares, at most
 Q_SALES_G_MIN = 10.0               # sales growth %, at least
 Q_PROFIT_G_MIN = 10.0              # profit growth %, at least
@@ -831,6 +833,17 @@ def get(sym, max_wait=None, refresh=False):
         return cached(sym)
 
 
+def warn(r):
+    """v26: a short red-flag text for a record, or ''. Today: very high promoter pledge. The grade is not changed; the line only warns."""
+    try:
+        p = r.get("pledge")
+        if p is not None and float(p) >= Q_PLEDGE_WARN:
+            return "promoter pledge %.1f%% is very high" % float(p)
+    except Exception:
+        pass
+    return ""
+
+
 def tag(sym):
     """Short text for an alert / row: 'STRONG 5/6' or '' when nothing is known. Uses the record from get()."""
     r = get(sym)
@@ -838,7 +851,8 @@ def tag(sym):
         return ""
     if r.get("grade") == "UNKNOWN":
         return "fundamentals unknown"
-    return "%s %d/%d" % (r["grade"], r["points"], r["known"])
+    w = warn(r)
+    return "%s %d/%d%s" % (r["grade"], r["points"], r["known"], (" | WARNING: " + w) if w else "")
 
 
 
@@ -1003,10 +1017,10 @@ def csv_text():
     o = io.StringIO()
     w = _csv.writer(o)
     w.writerow(["symbol", "grade", "points", "known_checks", "market_cap_cr", "price", "pe", "book_value", "promoter_pct", "debt_cr", "reserve_cr", "reserve_to_debt", "net_profit_cr", "op_cash_flow_cr",
-                "eps_trend", "debt_trend", "reserve_trend", "net_profit_trend", "promoter_trend", "ocf_trend", "six_checks_points", "six_checks_known", "ratio_points", "ratio_known", "manual", "roce_pct", "roe_pct", "debt_to_equity", "pledge_pct", "sales_growth_pct", "profit_growth_pct", "opm_pct", "peg", "current_ratio", "read_on"])
+                "eps_trend", "debt_trend", "reserve_trend", "net_profit_trend", "promoter_trend", "ocf_trend", "six_checks_points", "six_checks_known", "ratio_points", "ratio_known", "manual", "roce_pct", "roe_pct", "debt_to_equity", "pledge_pct", "sales_growth_pct", "profit_growth_pct", "opm_pct", "peg", "current_ratio", "read_on", "warning"])
     for r in rows:
         w.writerow([r.get("symbol"), r.get("grade"), r.get("points"), r.get("known"), r.get("mcap"), r.get("price"), r.get("pe"), r.get("bv"), r.get("prom"), r.get("debt"), r.get("reserve"), r.get("r2d"),
-                    r.get("np"), r.get("ocf"), r.get("eps_t"), r.get("debt_t"), r.get("res_t"), r.get("np_t"), r.get("prom_t"), r.get("ocf_t"), r.get("p6"), r.get("k6"), r.get("q_points"), r.get("q_known"), "yes" if r.get("manual") else "", r.get("roce"), r.get("roe"), r.get("de"), r.get("pledge"), r.get("sg"), r.get("pg"), r.get("opm"), r.get("peg"), r.get("cr"), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))])
+                    r.get("np"), r.get("ocf"), r.get("eps_t"), r.get("debt_t"), r.get("res_t"), r.get("np_t"), r.get("prom_t"), r.get("ocf_t"), r.get("p6"), r.get("k6"), r.get("q_points"), r.get("q_known"), "yes" if r.get("manual") else "", r.get("roce"), r.get("roe"), r.get("de"), r.get("pledge"), r.get("sg"), r.get("pg"), r.get("opm"), r.get("peg"), r.get("cr"), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0))), warn(r)])
     return o.getvalue()
 
 
@@ -1048,13 +1062,15 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
                 "The six checks: 1 point each, when the last 3 quarters rise (or fall, for debt) one after the other; mixed = no point. net profit and reserve both falling = VERY WEAK. Data: Yahoo Finance (annual) and the NSE shareholding pattern, read again every weekend. "
                 "A field the sources do not give is shown as - and counts as unknown.")
         form = ("<form method=get style='margin:10px 0'><input name=sym placeholder='stock symbol, e.g. HFCL' value='%s' maxlength=30> <button>Check now</button></form>" % _h.escape(query or ""))
-        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v25)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
+        out = head + "<h2>Fundamentals <span style='font-size:12px;color:#889'>(v26)</span> <a href='/fundamentals/probe?sym=HFCL' style='font-size:12px'>NSE results probe</a> <a href='/fundamentals/manual' target=_blank rel=noopener style='font-size:12px'>type data yourself</a></h2><div class='m'>%s</div>%s" % (rule, form)
         if query:
             r = get(query, refresh=True)
             if not r:
                 out += "<p>Nothing could be read for %s.</p>" % _h.escape(query)
             else:
                 out += "<h3>%s &mdash; <span style='color:%s'>%s</span> (%d of %d known checks positive - six checks %s of %s, nine ratios %s of %s)</h3>" % (_h.escape(r["symbol"]), _gcol(r["grade"]), r["grade"], r["points"], r["known"], r.get("p6", "-"), r.get("k6", "-"), r.get("q_points", "-"), r.get("q_known", "-"))
+                if warn(r):
+                    out += "<div style='background:#4a1414;border:1px solid #ff6b6b;color:#ffb3b3;padding:8px 12px;border-radius:6px;margin:6px 0;font-weight:700'>&#9888; WARNING: %s - check this before you buy, even though the grade is %s.</div>" % (_h.escape(warn(r)), _h.escape(str(r.get("grade"))))
                 out += ("<table><tr><th>Check</th><th>Value</th><th>Trend</th></tr>"
                         "<tr><td>EPS</td><td>-</td><td>%s</td></tr><tr><td>Debt (Cr)</td><td>%s</td><td>%s</td></tr><tr><td>Reserve (Cr)</td><td>%s</td><td>%s</td></tr>"
                         "<tr><td>Net profit (Cr)</td><td>%s</td><td>%s</td></tr><tr><td>Promoter holding %%</td><td>%s</td><td>%s</td></tr>"
@@ -1113,7 +1129,7 @@ def page_html(query=None, grade=None, minp=None, q=None, both=False):
             rows = ""
             for r in allr:
                 rows += ("<tr><td><a href='/fundamentals?sym=%s' target=_blank rel=noopener>%s</a>%s</td><td style='color:%s'>%s</td><td>%s / %s</td><td>%s</td><td>%s</td>"
-                         % (_q(r["symbol"], safe=''), _h.escape(r["symbol"]), " *" if r.get("manual") else "", _gcol(r.get("grade")), r.get("grade", "-"), r.get("points", 0), r.get("known", 0), _f(r.get("mcap"), 0), _f(r.get("pe"))))
+                         % (_q(r["symbol"], safe=''), _h.escape(r["symbol"]), " *" if r.get("manual") else "", _gcol(r.get("grade")), r.get("grade", "-") + ((" <span style='color:#ff6b6b;font-weight:700' title='%s'>&#9888; pledge %.1f%%</span>" % (_h.escape(warn(r)), r.get("pledge"))) if warn(r) else ""), r.get("points", 0), r.get("known", 0), _f(r.get("mcap"), 0), _f(r.get("pe"))))
                 rows += _six(r, "eps_t", "UP") + _six(r, "debt_t", "DOWN") + _six(r, "res_t", "UP") + _six(r, "np_t", "UP") + _six(r, "prom_t", "UP") + _six(r, "ocf_t", "UP")
                 rows += (_rat(r, "roce", 1) + _rat(r, "roe", 1) + _rat(r, "de", 2) + _rat(r, "pledge", 1) + _rat(r, "sg", 1) + _rat(r, "pg", 1) + _rat(r, "opm", 1) + _rat(r, "peg", 2) + _rat(r, "cr", 2))
                 rows += "<td>%s</td></tr>" % time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0)))

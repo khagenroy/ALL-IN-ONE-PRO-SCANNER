@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# VERSION: page_help v3.1 (20 Dec 2026, symbol links with & encoded; /spurt_daily and /spurts_retrace_daily tables included) = v2 + a FUNDAMENTALS column (grade + points, link to /fundamentals) added to the stock tables of the swing / daily pages listed in FUND_PAGES (named by Khagen 20 Dec 2026: 'connect the rating to those pages'). Read-only: it only reads the saved records of /fundamentals, it never starts a data read.
+# VERSION: page_help v3.2 (20 Dec 2026, red pledge warning beside the grade; symbol links with & encoded; /spurt_daily and /spurts_retrace_daily tables included) = v2 + a FUNDAMENTALS column (grade + points, link to /fundamentals) added to the stock tables of the swing / daily pages listed in FUND_PAGES (named by Khagen 20 Dec 2026: 'connect the rating to those pages'). Read-only: it only reads the saved records of /fundamentals, it never starts a data read.
 # (older) VERSION: page_help v2 (20 Dec 2026) = v1 + the box is OPEN when the page opens (click its title line to wrap / fold it)
 # (older) VERSION: page_help v1 (20 Dec 2026)
 """page_help.py - a "How to use this page / how to get the best result" box on every scanner page (asked by Khagen 20 Dec 2026).
@@ -420,8 +420,14 @@ def _fund_cell(sym, db):
     if not r or (r.get("known") or 0) < 1:
         return "<td style='color:#888;white-space:nowrap' title='not read yet - the weekend check reads every stock'>-</td>"
     g = r.get("grade", "-")
-    return ("<td style='white-space:nowrap'><a href='/fundamentals?sym=%s' target='_blank' rel='noopener' style='color:%s;text-decoration:none'><b>%s</b> %s/%s</a></td>"
-            % (_quote(sym, safe=''), _COL.get(g, "#aaa"), escape("unknown" if g == "UNKNOWN" else g), r.get("points", 0), r.get("known", 0)))
+    try:
+        import fundamentals
+        w = fundamentals.warn(r)
+    except Exception:
+        w = ""
+    wl = (" <span style='color:#ff6b6b;font-weight:700' title='%s'>&#9888; pledge %.1f%%</span>" % (escape(w), r.get("pledge"))) if w else ""
+    return ("<td style='white-space:nowrap'><a href='/fundamentals?sym=%s' target='_blank' rel='noopener' style='color:%s;text-decoration:none'><b>%s</b> %s/%s</a>%s</td>"
+            % (_quote(sym, safe=''), _COL.get(g, "#aaa"), escape("unknown" if g == "UNKNOWN" else g), r.get("points", 0), r.get("known", 0), wl))
 
 
 def _add_fund_column(html, db):
