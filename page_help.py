@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# VERSION: page_help v3.8 (21 Dec 2026) = v3.7 + pages that already had their own old Fundamentals column (e.g. /swing_combo showed 3/6) now show the live 15-point rating
+# VERSION: page_help v3.8 (21 Dec 2026) = v3.7 + /swing_combo and /order_wins added to the rated pages (they were not in the list at all) + pages that already had their own old Fundamentals column (e.g. /swing_combo showed 3/6) now show the live 15-point rating
 # VERSION: page_help v3.7 (20 Dec 2026) = v3.6 + starts guest_alerts.py (a teacher login sees only guest alerts, never the bridge alerts; upload it too).
 # (older) VERSION: page_help v3.6 (20 Dec 2026) = v3.5 + the Fundamentals column (grade + points) on MORE stock pages (Khagen: 'those pages are not linked to the rating'): the six sections of /swing_signals (/swing_signals/s/a ... /f, each with its own how-to text), every spurt10 section page, the spurt scanner pages (spurt_flush, spurt_red, spurt_buy, spurt_sweep, spurt_sell, spurtpb, volspurt, spz, zone_touch, spurt_daily_follow), combo_*, early_follow, sma3_cross, sma200 pages, scanner, gainers, best pages. Pages without a stock table, and history pages, are left alone.
 # (older) VERSION: page_help v3.5 (20 Dec 2026) = v3.4 + csv chip beside spurt_study on the home page and the study how-to text with the scorecard. Nothing else changed.
@@ -451,7 +451,7 @@ FUND_PAGES = ("/spurt_study", "/daily_scan", "/swing_signals", "/swing", "/inves
               "/spurts_retrace_daily", "/spurt_daily", "/combo_carry", "/spurt10_all_in_one_pro_signals_daily", "/daily_rej")
 FUND_MORE = ("/spurt_daily_follow", "/spurt_flush", "/spurt_red", "/spurt_buy", "/spurt_sweep", "/spurt_sell", "/spurtpb", "/volspurt", "/spz", "/zone_touch", "/spurt10",
              "/sma3_cross", "/sma200", "/sma200now", "/trendnow", "/combo_early", "/combo_plan", "/combo_missed", "/early_follow", "/scanner", "/gainers", "/best", "/bestnow",
-             "/orb", "/orb_watch", "/paper", "/scanner_paper")
+             "/orb", "/orb_watch", "/paper", "/scanner_paper", "/swing_combo", "/order_wins")
 FUND_PREFIX = ("/swing_signals/s/", "/spurt10_")
 
 
