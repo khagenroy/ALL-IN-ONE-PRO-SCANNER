@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# VERSION: guest_alerts v2 (21 Dec 2026) = v1 but the word ORDER no longer blocks (it blocked "SWING ORDER WINS"); only order sent/placed/rejected/failed block
 # VERSION: guest_alerts v1 (20 Dec 2026) - NEW FILE. Named by Khagen on 20 Dec 2026: 'I want that version so that it does not carry my bridge alerts' (he gives a teacher access to the scanner pages).
 # WHAT IT DOES
 #   * Every alert the scanner or the bridge sends still goes to YOU exactly as before (admin: /alerts page, ntfy topic, Telegram, phone push) - nothing changes for you.
@@ -20,7 +21,7 @@ import urllib.request
 log = logging.getLogger("guest_alerts")
 
 ALLOW_WORDS = ("SWING", "FUNDAMENTALS", "DAILY", "RETRACE", "INVEST", "SMA200", "WEEKLY", "SPURT STUDY")   # alerts that may go to the teacher (title or text)
-BLOCK_WORDS = ("[BRIDGE]", "[F&O]", "[DHAN]", "BRIDGE", "ORDER", "POSITION", "KILL", "TOKEN", "P&L", "PNL", "MARGIN", "QTY", "LOCK", "LIMIT",
+BLOCK_WORDS = ("[BRIDGE]", "[F&O]", "[DHAN]", "BRIDGE", "ORDER SENT", "ORDER PLACED", "ORDER REJECT", "ORDER FAIL", "POSITION", "KILL", "TOKEN", "P&L", "PNL", "MARGIN", "QTY", "LOCK", "LIMIT",
                "RISK", "PAPER", "STOP-LOSS HIT", "SL HIT", "SQUARE", "EXIT SENT")                                # never go to the teacher, even when an allow word is present
 
 

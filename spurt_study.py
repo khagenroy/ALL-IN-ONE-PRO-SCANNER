@@ -1,3 +1,5 @@
+# VERSION: spurt_study v9 (21 Dec 2026) = v8 + full list of every stock that gave a spurt: CSV /spurt_study_stocks.csv (dated file name) + link in the Who-spurts section
+# VERSION: spurt_study v8 (21 Dec 2026) = v7 + 'Who spurts' tables on the page (Khagen: do all stocks spurt or a specific group): spurts per stock, by price band, top 30 repeaters
 # VERSION: spurt_study v7 (21 Dec 2026) = v6 + each night reads the never-read and oldest stocks FIRST (repair: only 2052 of about 5000 were read the first night)
 # -*- coding: utf-8 -*-
 # VERSION: spurt_study v6 (20 Dec 2026) = v5 + HOW GOOD IS THE WATCH LIST (Khagen: 'does the study keep the record of the watch list, what happened next, how many spurted and how many not; judge after a week or a month; weekly file'): (1) the clue table gets a 'Spurt within 5 days' column worked out from all past days (how often a spurt FOLLOWED when the clue was present, against any day); (2) every night the watch list is SAVED (results/spurt_study_watch.json) and each saved stock is followed for 5, 10 and 20 trading days: did a spurt come, best gain, worst fall, close return; (3) a SCORECARD on the page (all, last 30 days, week by week) and a CSV spurt_watch_scorecard_DD-MM-YYYY.csv (/spurt_study.csv). Study only: no order, no alert.
@@ -501,6 +503,48 @@ def watch(data=None, summ=None):
     return out
 
 
+def who_spurts(d):
+    """v8: do all stocks spurt, or only some? Counts from the saved records: spread of spurts per stock, by price band, and the stocks that spurt most often."""
+    import html as _h
+    rows = [(k, v) for k, v in d.items() if isinstance(v, dict) and (v.get("n") or 0) >= 120]
+    if not rows:
+        return "<div class='m'>Not enough stocks read yet.</div>"
+    tot = len(rows)
+    sns = sorted([int(v.get("sn") or 0) for _k, v in rows], reverse=True)
+    allsp = sum(sns) or 1
+    out = "<h2>Who spurts - every stock, or only some?</h2>"
+    z = sum(1 for x in sns if x == 0)
+    out += ("<div class='m'>%d stocks with 120+ days of candles. <b>%d (%.0f%%)</b> never had a spurt in the 2 years. The top 10%% of stocks (%d stocks) gave <b>%.0f%%</b> of all spurts. "
+            "So spurts are %s.</div>" % (tot, z, 100.0 * z / tot, max(1, tot // 10), 100.0 * sum(sns[:max(1, tot // 10)]) / allsp,
+                                         "NOT spread evenly: a group of stocks repeats" if sum(sns[:max(1, tot // 10)]) / allsp > 0.35 else "fairly spread across stocks"))
+    out += "<div class='m'>Full list of every stock that gave a spurt: <a href='/spurt_study_stocks.csv' target=_blank rel=noopener>spurt_stocks_list.csv</a> (%d stocks, most spurts first).</div>" % (tot - z)
+    out += "<table><tr><th>Spurts per stock (2 yrs)</th><th>Stocks</th><th>Share of stocks</th></tr>"
+    for lab, lo, hi in (("0", 0, 0), ("1", 1, 1), ("2 - 3", 2, 3), ("4 - 6", 4, 6), ("7 or more", 7, 10 ** 6)):
+        n = sum(1 for x in sns if lo <= x <= hi)
+        out += "<tr><td>%s</td><td>%d</td><td>%.1f%%</td></tr>" % (lab, n, 100.0 * n / tot)
+    out += "</table>"
+    bands = ((0, 50, "below Rs 50"), (50, 100, "Rs 50-100"), (100, 250, "Rs 100-250"), (250, 500, "Rs 250-500"), (500, 1000, "Rs 500-1000"), (1000, 2500, "Rs 1000-2500"), (2500, 10 ** 9, "Rs 2500 and above"))
+    out += "<table><tr><th>Price band (last close)</th><th>Stocks</th><th>With 1+ spurt</th><th>Spurts in all</th><th>Spurts per stock</th></tr>"
+    for lo, hi, lab in bands:
+        g = [int(v.get("sn") or 0) for _k, v in rows if lo <= (v.get("close") or 0) < hi]
+        if g:
+            out += "<tr><td>%s</td><td>%d</td><td>%.0f%%</td><td>%d</td><td>%.2f</td></tr>" % (lab, len(g), 100.0 * sum(1 for x in g if x) / len(g), sum(g), sum(g) / float(len(g)))
+    out += "</table>"
+    top = sorted(rows, key=lambda kv: -int(kv[1].get("sn") or 0))[:30]
+    out += "<div class='m'>The 30 stocks with the most spurts (they repeat - a stock that spurted often may spurt again):</div><table><tr><th>Stock</th><th>Spurts</th><th>Last close</th></tr>"
+    for k, v in top:
+        out += "<tr><td><a href='/fundamentals?sym=%s' target='_blank' rel='noopener'>%s</a></td><td>%d</td><td>%s</td></tr>" % (_h.escape(k), _h.escape(k), int(v.get("sn") or 0), v.get("close", "-"))
+    out += "</table>"
+    return out
+
+
+def stocks_csv():
+    """v9: every stock that had at least one spurt, most spurts first."""
+    d = _load()
+    rows = sorted([(k, int(v.get("sn") or 0), v.get("close", "")) for k, v in d.items() if isinstance(v, dict) and int(v.get("sn") or 0) >= 1], key=lambda x: (-x[1], x[0]))
+    return "Stock,Spurts in 2 years,Last close\n" + "".join("%s,%d,%s\n" % (k, n, c) for k, n, c in rows)
+
+
 def page_html():
     import html as _h
     from urllib.parse import quote as _q
@@ -526,6 +570,10 @@ def page_html():
         out += "<div class='m'>Any stock on any day: a spurt comes within the next 5 days <b>%.2f%%</b> of the time. A clue is only worth using when its own number in the last column is clearly higher.</div>" % sm["hb"]
     out += ("<div class='m'><b>Honest limits:</b> only price and volume (daily candles from Dhan, about 2 years). Delivery %, news and results dates are not in this data. A clue with a high lift raises the chance, it is not a promise; "
             "many stocks with the clue never spurt. Use only clues marked USEFUL, and only when 'Past spurts found' is 30 or more.</div>")
+    try:
+        out += who_spurts(d)
+    except Exception as e:
+        out += "<div class='m'>Who-spurts table failed: %s</div>" % _h.escape(str(e)[:80])
     out += "<h2>Watch list - stocks showing the useful clues on the last candle</h2>"
     if not wl:
         out += "<div class='m'>%s</div>" % ("No clue is marked USEFUL yet, so there is no watch list." if sm["SN"] >= MIN_EVENTS else "Not enough past spurts yet - the study is still reading.")
@@ -588,6 +636,10 @@ def install(app):
             from flask import Response
             return Response(csv_text(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=spurt_watch_scorecard_%s.csv" % _ist().strftime("%d-%m-%Y")})
         app.add_url_rule("/spurt_study.csv", "spurt_study_csv", _csv)
+        def _csv2():
+            from flask import Response
+            return Response(stocks_csv(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=spurt_stocks_list_%s.csv" % _ist().strftime("%d-%m-%Y")})
+        app.add_url_rule("/spurt_study_stocks.csv", "spurt_study_stocks_csv", _csv2)
         threading.Thread(target=_kick_loop, name="spurt_study_kick", daemon=True).start()
     except Exception as e:
         log.warning("spurt study not started: %s", e)
