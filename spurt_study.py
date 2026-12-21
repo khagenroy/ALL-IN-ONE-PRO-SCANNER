@@ -1,3 +1,4 @@
+# VERSION: spurt_study v7 (21 Dec 2026) = v6 + each night reads the never-read and oldest stocks FIRST (repair: only 2052 of about 5000 were read the first night)
 # -*- coding: utf-8 -*-
 # VERSION: spurt_study v6 (20 Dec 2026) = v5 + HOW GOOD IS THE WATCH LIST (Khagen: 'does the study keep the record of the watch list, what happened next, how many spurted and how many not; judge after a week or a month; weekly file'): (1) the clue table gets a 'Spurt within 5 days' column worked out from all past days (how often a spurt FOLLOWED when the clue was present, against any day); (2) every night the watch list is SAVED (results/spurt_study_watch.json) and each saved stock is followed for 5, 10 and 20 trading days: did a spurt come, best gain, worst fall, close return; (3) a SCORECARD on the page (all, last 30 days, week by week) and a CSV spurt_watch_scorecard_DD-MM-YYYY.csv (/spurt_study.csv). Study only: no order, no alert.
 # (older) VERSION: spurt_study v5 (20 Dec 2026) = v4 but the candles come from DHAN (Khagen: 'it can take from Dhan also, Dhan provides all data'): the first night reads about 2 years of daily candles of each stock from Dhan and SAVES them on the disk (results/spurt_study_candles/); every next night only the last days are asked from Dhan and added. Yahoo is only the fallback for a stock Dhan has no history for. Takes about 20-30 minutes a night instead of 3-4 hours, and does not wait for the /fundamentals read any more (that one uses Yahoo/NSE).
@@ -276,6 +277,7 @@ def _worker():
         _run["total"] = len(syms)
         data = _load()
         todo = [s for s in syms if not _fresh(data.get(s))]
+        todo.sort(key=lambda s: (data.get(s) or {}).get("t", 0))      # v7: never-read stocks first, then the oldest, so a short night never leaves the same stocks unread
         if not todo:
             update_log(data)
             _run["msg"] = "finished - all %d stocks are up to date" % len(syms)
