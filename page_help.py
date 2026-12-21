@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# VERSION: page_help v3.8 (21 Dec 2026) = v3.7 + pages that already had their own old Fundamentals column (e.g. /swing_combo showed 3/6) now show the live 15-point rating
 # VERSION: page_help v3.7 (20 Dec 2026) = v3.6 + starts guest_alerts.py (a teacher login sees only guest alerts, never the bridge alerts; upload it too).
 # (older) VERSION: page_help v3.6 (20 Dec 2026) = v3.5 + the Fundamentals column (grade + points) on MORE stock pages (Khagen: 'those pages are not linked to the rating'): the six sections of /swing_signals (/swing_signals/s/a ... /f, each with its own how-to text), every spurt10 section page, the spurt scanner pages (spurt_flush, spurt_red, spurt_buy, spurt_sweep, spurt_sell, spurtpb, volspurt, spz, zone_touch, spurt_daily_follow), combo_*, early_follow, sma3_cross, sma200 pages, scanner, gainers, best pages. Pages without a stock table, and history pages, are left alone.
 # (older) VERSION: page_help v3.5 (20 Dec 2026) = v3.4 + csv chip beside spurt_study on the home page and the study how-to text with the scorecard. Nothing else changed.
@@ -504,12 +505,38 @@ def _add_fund_column(html, db):
 
     def table(m):
         t = m.group(0)
-        if "colspan" in t.lower() or "fundamentals" in t.lower():
+        if "colspan" in t.lower():
             return t
         rows = _ROW.findall(t)
         if len(rows) < 2:
             return t
         head = _CELL.findall(rows[0])
+        fi = None                                                  # v3.8: a table that ALREADY has its own old Fundamentals column (6-check tag saved with the signal): replace its cells with the live 15-point rating
+        for i, (_k, _a, inner) in enumerate(head):
+            if _TAGS.sub("", inner).strip().lower() == "fundamentals":
+                fi = i
+                break
+        if fi is not None:
+            si = None
+            for i, (_k, _a, inner) in enumerate(head):
+                if _TAGS.sub("", inner).strip().lower() in ("stock", "symbol", "scrip", "stock symbol", "company"):
+                    si = i
+                    break
+            if si is None:
+                return t
+            out = t
+            for rw in rows[1:]:
+                cells = _CELL.findall(rw)
+                if len(cells) != len(head):
+                    continue
+                sym = unescape(_TAGS.sub("", cells[si][2])).strip().split(" ")[0].upper().replace(".NS", "")
+                if not _SYM.match(sym) or not (db.get(sym) or {}).get("known"):
+                    continue
+                full = list(_CELL.finditer(rw))[fi]
+                out = out.replace(rw, rw[:full.start()] + _fund_cell(sym, db) + rw[full.end():], 1)
+            return out
+        if "fundamentals" in t.lower():
+            return t
         idx = None
         for i, (_k, _a, inner) in enumerate(head):
             if _TAGS.sub("", inner).strip().lower() in ("stock", "symbol", "scrip", "stock symbol"):
