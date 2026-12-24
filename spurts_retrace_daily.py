@@ -1,4 +1,6 @@
-# VERSION: spurts_retrace_daily v3 (18 Dec 2026) = v2 but the list now takes EVERY stock with spurt volume 10x or more from /spurt_daily (no delivery % or close-near-top condition) and saves it straight after the daily scan. v2 (18 Dec 2026, title "Spurts Retracement Daily") = v1 without the 30-day limit: a stock is DROPPED as soon as a daily CLOSE is below the 50% level of the spurt-day candle (half way between its low and high); the daily candles (spurt day first) are shown as a strip like /spurt10. v1: - NEW page /spurts_retrace_daily (named by Khagen): the stocks of the STRONG table of /spurt_daily (volume 10x+, delivery > 50%, close in the top 25% of the day) are saved,
+# VERSION: spurts_retrace_daily v4 (24 Dec 2026, Khagen: the page was always one day behind) = v3 + the day just closed is included the same evening. Dhan's daily history holds a day only from the next day, so
+#   today's candle is built from today's 15-minute candles (the function daily_scan.py already uses). A CROSSED / DROPPED decided on a built candle is checked once more the next evening with Dhan's official candle.
+# (older) VERSION: spurts_retrace_daily v3 (18 Dec 2026) = v2 but the list now takes EVERY stock with spurt volume 10x or more from /spurt_daily (no delivery % or close-near-top condition) and saves it straight after the daily scan. v2 (18 Dec 2026, title "Spurts Retracement Daily") = v1 without the 30-day limit: a stock is DROPPED as soon as a daily CLOSE is below the 50% level of the spurt-day candle (half way between its low and high); the daily candles (spurt day first) are shown as a strip like /spurt10. v1: - NEW page /spurts_retrace_daily (named by Khagen): the stocks of the STRONG table of /spurt_daily (volume 10x+, delivery > 50%, close in the top 25% of the day) are saved,
 # and every evening their DAILY high is checked: did the price cross the HIGH OF THE SPURT DAY yet? Display + CSV only. No alert, no order.
 """
 SPURT RETRACEMENT LIST  (page: /spurts_retrace_daily   csv: /spurts_retrace_daily.csv)
@@ -89,14 +91,40 @@ def add_today(today_s):
         return 0
 
 
+def _with_today(df, sid, today):
+    """(daily candles incl. today, True when today's candle was built from the 15-minute candles). Any problem = the candles as Dhan gave them."""
+    try:
+        if df["d"].iloc[-1] >= today or datetime.now(IST).date() != today:
+            return df, False
+        import daily_scan
+        import live_scanner
+        cols = ["open", "high", "low", "close", "volume"]
+        x = df[cols].astype(float)
+        x.index = pd.DatetimeIndex(pd.to_datetime(df["d"]))
+        y = daily_scan._add_today(x, sid, live_scanner)
+        if y is None or len(y) != len(x) + 1:
+            return df, False
+        y = y.copy()
+        y["d"] = [t.date() for t in y.index]
+        return y.reset_index(drop=True), True
+    except Exception as e:
+        log.warning(f"Spurts retrace daily: today's candle could not be built: {e}")
+        return df, False
+
+
 def _check_one(r, today):
     df = sd._daily_candles(r["symbol"], r["sid"], today)
     if df is None:
         return False
+    df, built = _with_today(df, r["sid"], today)
     d0 = datetime.strptime(r["date"], "%Y-%m-%d").date()
     after = df[df["d"] > d0].reset_index(drop=True)
     if len(after) == 0:
         return False
+    if r.pop("built", None) and r.get("status") != "WAITING":       # v4: last evening's result came from a built candle - decide again from the official one
+        r["status"], r["note"] = "WAITING", ""
+        for k in ("crossed_date", "crossed_days", "crossed_high", "over_pct"):
+            r.pop(k, None)
     hi0 = float(r["spurt_high"])
     prev = float(r["spurt_close"])
     min_low, days, last_close = hi0, 0, prev
@@ -118,6 +146,8 @@ def _check_one(r, today):
             r.update(status="DROPPED", crossed_date=x["d"].strftime("%Y-%m-%d"), crossed_days=days,
                      note="a close (%.2f) below the 50%% level of the spurt candle (%.2f)" % (last_close, mid))
             break
+    if built and r["status"] != "WAITING" and candles[-1][4] == today.strftime("%Y-%m-%d"):
+        r["built"] = True
     r["candles"] = candles[:1] + candles[1:][-40:]
     r["days"], r["last_close"] = days, round(last_close, 2)
     r["max_retrace_pct"] = round((hi0 - min_low) / hi0 * 100.0, 2)
@@ -127,7 +157,7 @@ def _check_one(r, today):
 
 def check_all(today):
     d = _load()
-    todo = [r for r in d.values() if r.get("status") == "WAITING" and r.get("date") < today.strftime("%Y-%m-%d")]
+    todo = [r for r in d.values() if (r.get("status") == "WAITING" or r.get("built")) and r.get("date") < today.strftime("%Y-%m-%d")]
     n = 0
     for r in todo:
         try:

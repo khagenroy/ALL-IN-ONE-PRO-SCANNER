@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-# VERSION: weekly_csv v3 (13 Dec 2026) = v2 without importing spurt10_live (that early import made the old Alert register page win on /alerts). v2 = v1 with the daily copy at 20:30 (after the last scan of the day) and a catch-up until 09:10 next morning. v1 = NEW FILE (named by Khagen 13 Dec 2026: "make it for weekly download"). Reads the existing CSV pages only; changes no scanner, no bridge, no order.
+# VERSION: weekly_csv v4 (24 Dec 2026, Khagen: "the order book of dhan daily will be saved and weekends I will download") = v3 + DHAN ORDER BOOK: every weekday after 15:45 IST the day's order list is read
+#   from Dhan (read only) and kept on the disk; it is added to the same weekly ZIP and day ZIP, ONLY when the admin downloads (a guest gets the ZIP exactly as before). All other CSV copies are unchanged.
+# (older) VERSION: weekly_csv v3 (13 Dec 2026) = v2 without importing spurt10_live (that early import made the old Alert register page win on /alerts). v2 = v1 with the daily copy at 20:30 (after the last scan of the day) and a catch-up until 09:10 next morning. v1 = NEW FILE (named by Khagen 13 Dec 2026: "make it for weekly download"). Reads the existing CSV pages only; changes no scanner, no bridge, no order.
 """
 weekly_csv.py - ONE weekly download of every CSV of the scanner
 
@@ -18,6 +20,7 @@ It only READS pages that already exist. Any error is caught and logged. Needs no
 import os
 import re
 import io
+import csv
 import json
 import time
 import shutil
@@ -40,7 +43,17 @@ MAX_BYTES = 60 * 1024 * 1024       # one file larger than this is not copied
 RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")      # the same folder as spurt10_live.RESULTS_DIR (app.py links it to the disk); spurt10_live is NOT imported here on purpose
 ARCH = os.path.join(RESULTS_DIR, "csv_archive")
 
+ORDERS_ON = True
+ORDER_SLOTS = (15 * 60 + 45, 20 * 60 + 35, 23 * 60 + 40)     # IST minutes: the order book is read after each of these times (the last read has the final status, also of MCX orders)
+ORDER_RETRY_SEC = 600              # a failed read is tried again after this long
+ORDER_ALERT_MIN = 21 * 60          # still nothing saved at this time: one alert, so the CSV can be downloaded from Dhan by hand the same day
+ORDERS_KEEP_DAYS = 400
+ORDERS_DIR = os.path.join(RESULTS_DIR, "dhan_orders")
+ORDER_COLS = ["Date", "Time", "Last update", "Stock", "Buy/Sell", "Product", "Qty", "Filled qty", "Order type", "Price", "Trigger price", "Avg price", "Status", "Reason", "Order tag"]
+WEEK_EXTRA = ["First SL (fill in)", "Setup (fill in)", "Rule followed (fill in)"]
+
 _lock = threading.RLock()
+_ost = {"try_at": 0.0, "msg": "-", "alerted": ""}
 _st = {"msg": "-", "running": False, "last": "-"}
 _started = False
 _app = None
@@ -190,6 +203,210 @@ def due(now=None, have=None):
     return None if ds in have else ds
 
 
+# ------------------------------------------------------------------ DHAN ORDER BOOK (v4) - read only, never places / changes / cancels anything
+def _is_admin():
+    """True only inside a page request of the logged-in admin. Any doubt = False."""
+    try:
+        from flask import has_request_context, session
+        return bool(has_request_context() and session.get("user") and session.get("role") == "admin")
+    except Exception:
+        return False
+
+
+def _opath(day):
+    return os.path.join(ORDERS_DIR, day + ".json")
+
+
+def _oload(day):
+    try:
+        with open(_opath(day), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) and isinstance(d.get("orders"), dict) else {}
+    except Exception:
+        return {}
+
+
+def order_days():
+    """Days with a saved order book, newest first."""
+    try:
+        return sorted((n[:-5] for n in os.listdir(ORDERS_DIR) if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json", n)), reverse=True)
+    except Exception:
+        return []
+
+
+def _dhan_list(path):
+    """(list, "") or (None, reason). The token is read at every call, so a renewed token is used at once. The reason never contains the token."""
+    try:
+        import requests
+        tok, cid = os.environ.get("DHAN_ACCESS_TOKEN", "").strip(), os.environ.get("DHAN_CLIENT_ID", "").strip()
+        if not tok:
+            return None, "no Dhan token"
+        base = os.environ.get("DHAN_BASE_URL", "https://api.dhan.co/v2").rstrip("/")
+        px = os.environ.get("DHAN_PROXY_URL", "").strip()
+        r = requests.get(base + path, headers={"access-token": tok, "client-id": cid, "Content-Type": "application/json"}, timeout=20, proxies={"https": px, "http": px} if px else None)
+        if r.status_code != 200:
+            return None, "Dhan answered HTTP %s" % r.status_code
+        j = r.json()
+        return (j, "") if isinstance(j, list) else (None, "unexpected answer from Dhan")
+    except Exception as e:
+        return None, "Dhan could not be reached (%s)" % type(e).__name__
+
+
+def _num(v):
+    try:
+        f = float(v)
+        return "" if f == 0 else round(f, 4)
+    except (TypeError, ValueError):
+        return ""
+
+
+def _int(v):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return ""
+
+
+def _tag(cid):
+    """The order's own tag (correlation id): the bridge writes one, e.g. ...-SWSL-... for its swing SL. Blank when there is none."""
+    c = str(cid or "").strip()
+    me = os.environ.get("DHAN_CLIENT_ID", "").strip()
+    return "" if c in ("NA", "None", "null", "0") or (me and me in c) else c
+
+
+def _row(o, day, otype=None, parent=None):
+    """One order -> plain dict, or None when it belongs to another day (Dhan can still list the previous trading day on a holiday). No client id is kept."""
+    p = parent or o
+    t = str(o.get("createTime") or p.get("createTime") or "")
+    if re.match(r"\d{4}-\d{2}-\d{2}", t) and t[:10] != day:
+        return None
+    u = str(o.get("updateTime") or p.get("updateTime") or "")
+    status = str(o.get("orderStatus") or o.get("legStatus") or "")
+    reason = str(o.get("omsErrorDescription") or "")
+    if reason.strip().upper() in ("NA", "NONE", "NULL", "CONFIRMED", "TRADE CONFIRMED", "TRADED"):
+        reason = ""
+    qty = _int(o.get("quantity") if o.get("quantity") is not None else p.get("quantity"))
+    filled = o.get("filledQty")
+    return {"Date": day, "Time": t[11:19], "Last update": u[11:19], "Stock": str(o.get("tradingSymbol") or p.get("tradingSymbol") or o.get("securityId") or p.get("securityId") or ""),
+            "Buy/Sell": str(o.get("transactionType") or p.get("transactionType") or ""), "Product": str(o.get("productType") or p.get("productType") or ""),
+            "Qty": qty, "Filled qty": _int(filled) if filled is not None else (qty if status.upper() == "TRADED" else ""), "Order type": otype or str(o.get("orderType") or ""),
+            "Price": _num(o.get("price")), "Trigger price": _num(o.get("triggerPrice")), "Avg price": _num(o.get("averageTradedPrice")), "Status": status, "Reason": reason,
+            "Order tag": _tag(p.get("correlationId"))}
+
+
+def save_orders(day=None):
+    """Reads today's order list from Dhan and saves it. Returns (ok, text). Orders saved earlier are kept, their status is refreshed. Never raises."""
+    now = _now()
+    today = now.strftime("%Y-%m-%d")
+    day = day or today
+    if day != today:
+        return False, "Dhan gives the order list of the current day only"
+    try:
+        _ost["try_at"] = time.time()
+        rows, why = _dhan_list("/orders")
+        if rows is None:
+            _ost["msg"] = "%s: not saved - %s" % (now.strftime("%d %b %H:%M"), why)
+            log.warning("dhan orders not saved: %s", why)
+            return False, why
+        sup, _w2 = _dhan_list("/super/orders")                      # best effort: orders with their own target + SL
+        new = {}
+        for o in rows:
+            if isinstance(o, dict):
+                r = _row(o, day)
+                if r and o.get("orderId"):
+                    new[str(o["orderId"])] = r
+        for o in (sup or []):
+            if not isinstance(o, dict) or not o.get("orderId"):
+                continue
+            oid = str(o["orderId"])
+            r = _row(o, day, "SUPER " + str(o.get("orderType") or ""))
+            if not r:
+                continue
+            new.setdefault(oid, r)
+            for lg in (o.get("legDetails") or []):
+                nm = str(lg.get("legName") or "")
+                lid = str(lg.get("orderId") or "")
+                if nm in ("", "ENTRY_LEG") or (lid and lid != oid and lid in new):
+                    continue
+                l = dict(lg)
+                l.setdefault("quantity", lg.get("totalQuantity") or lg.get("remainingQuantity") or o.get("quantity"))
+                l["transactionType"] = lg.get("transactionType") or {"BUY": "SELL", "SELL": "BUY"}.get(str(o.get("transactionType")), "")
+                x = _row(l, day, "SUPER " + nm, parent=o)
+                if x:
+                    new[oid + "/" + nm] = x
+        if not new and now.weekday() >= 5:
+            return True, "no orders today (weekend)"
+        with _lock:
+            have = _oload(day).get("orders", {})
+            have.update(new)
+            os.makedirs(ORDERS_DIR, exist_ok=True)
+            tmp = "%s.%d.tmp" % (_opath(day), os.getpid())
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"day": day, "saved": now.strftime("%Y-%m-%d %H:%M:%S"), "orders": have}, f)
+            os.replace(tmp, _opath(day))
+        _ost["msg"] = "%s: %d orders saved" % (now.strftime("%d %b %H:%M"), len(have))
+        lim = (now - timedelta(days=ORDERS_KEEP_DAYS)).strftime("%Y-%m-%d")
+        for d in order_days():
+            if d < lim:
+                os.remove(_opath(d))
+        return True, "%d orders saved" % len(have)
+    except Exception as e:
+        _ost["msg"] = "%s: not saved - %s" % (now.strftime("%d %b %H:%M"), type(e).__name__)
+        log.warning("dhan orders not saved: %s", e)
+        return False, type(e).__name__
+
+
+def orders_due(now=None, saved=None):
+    """True on a weekday when the last slot that has passed is newer than the saved copy of today."""
+    now = now or _now()
+    if not ORDERS_ON or now.weekday() >= 5:
+        return False
+    m = now.hour * 60 + now.minute
+    past = [s for s in ORDER_SLOTS if m >= s]
+    if not past:
+        return False
+    day = now.strftime("%Y-%m-%d")
+    saved = saved if saved is not None else _oload(day).get("saved", "")
+    return (saved or "") < "%s %02d:%02d:00" % (day, past[-1] // 60, past[-1] % 60)
+
+
+def _orders_cycle():
+    now = _now()
+    if not orders_due(now) or time.time() - _ost["try_at"] < ORDER_RETRY_SEC:
+        return
+    ok, why = save_orders()
+    day = now.strftime("%Y-%m-%d")
+    if not ok and now.hour * 60 + now.minute >= ORDER_ALERT_MIN and _ost["alerted"] != day and not _oload(day):
+        _ost["alerted"] = day
+        try:
+            import dhan_token_renew
+            dhan_token_renew._notify("[Scanner] Today's Dhan order book is NOT saved", "Reason: %s. Download today's orders CSV from Dhan by hand before midnight. The scanner keeps trying." % why, "high")
+        except Exception as e:
+            log.warning("dhan orders alert failed: %s", e)
+
+
+def _csv_text(rows, cols):
+    s = io.StringIO()
+    w = csv.writer(s, lineterminator="\r\n")
+    w.writerow(cols)
+    for r in rows:
+        w.writerow([r.get(c, "") for c in cols])
+    return "\ufeff" + s.getvalue()                                  # the mark lets Excel open it correctly
+
+
+def _orows(day):
+    return sorted(_oload(day).get("orders", {}).values(), key=lambda r: (r.get("Time", ""), r.get("Stock", "")))
+
+
+def _zip_orders(z, day_list, week):
+    """Adds the saved order books of these days to an open ZIP."""
+    ds = sorted(d for d in day_list if os.path.exists(_opath(d)))
+    for d in ds:
+        z.writestr("%s/dhan_orders_%s.csv" % (_dmy(d), d), _csv_text(_orows(d), ORDER_COLS))
+    if week and ds:
+        z.writestr("dhan_orders_week.csv", _csv_text([r for d in ds for r in _orows(d)], ORDER_COLS + WEEK_EXTRA))
+
+
 def _run(app, day=None):
     if _st["running"]:
         return
@@ -204,6 +421,10 @@ def _loop(app):
     time.sleep(90)
     while True:
         try:
+            _orders_cycle()
+        except Exception as e:
+            log.warning("dhan orders cycle failed: %s", e)
+        try:
             dd = due() if ON else None
             if dd:
                 _run(app, dd)
@@ -213,8 +434,8 @@ def _loop(app):
             time.sleep(120)
 
 
-def zip_file(day_list):
-    """Builds a ZIP of the given saved days on the disk; returns (path, name). The caller removes the file."""
+def zip_file(day_list, order_list=None, week=False):
+    """Builds a ZIP of the given saved days on the disk; returns (path, name). The caller removes the file. order_list = days whose Dhan order book is added (admin only)."""
     fd, path = tempfile.mkstemp(suffix=".zip", prefix="csvweek_")
     os.close(fd)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
@@ -226,6 +447,10 @@ def zip_file(day_list):
                 if fn.startswith("_") or fn.endswith(".tmp"):
                     continue
                 z.write(os.path.join(p, fn), "%s/%s" % (_dmy(d), fn))
+        if order_list:
+            _zip_orders(z, order_list, week)
+    if order_list:
+        day_list = sorted(set(day_list) | set(order_list), reverse=True)
     last = day_list[0] if day_list else _now().strftime("%Y-%m-%d")
     first = day_list[-1] if day_list else last
     return path, ("csv_week_%s_to_%s.zip" % (_dmy(first), _dmy(last))) if first != last else ("csv_%s.zip" % _dmy(last))
@@ -248,15 +473,21 @@ def install(app=None):
             return page_html()
 
         def run_now():
+            if ORDERS_ON and _is_admin():
+                save_orders()
             threading.Thread(target=_run, args=(app,), daemon=True, name="weekly-csv-now").start()
             time.sleep(0.5)
             return redirect("/weekly_csv")
 
         def week_zip():
             ds = [d for d, _m in days()][:WEEK_DAYS]
-            if not ds:
+            od = []
+            if _is_admin():
+                od = order_days()
+                od = [d for d in od if d >= ds[-1]] if ds else od[:WEEK_DAYS]
+            if not ds and not od:
                 return "No copy saved yet. The first one is made at 20:30 on a weekday; or press 'Make a copy now' on /weekly_csv.", 404
-            path, name = zip_file(ds)
+            path, name = zip_file(ds, od, True)
 
             @after_this_request
             def _rm(resp):
@@ -268,9 +499,12 @@ def install(app=None):
             return send_file(path, mimetype="application/zip", as_attachment=True, download_name=name)
 
         def day_zip(day):
-            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day or "") or not os.path.isdir(os.path.join(ARCH, day)):
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day or ""):
                 abort(404)
-            path, name = zip_file([day])
+            od = [day] if (_is_admin() and os.path.exists(_opath(day))) else []
+            if not os.path.isdir(os.path.join(ARCH, day)) and not od:
+                abort(404)
+            path, name = zip_file([day], od)
 
             @after_this_request
             def _rm(resp):
@@ -307,6 +541,13 @@ def page_html():
                "per day (the last %d saved days). Nothing else needs to be downloaded. Files are the same ones the normal CSV links give; an empty or missing page is left out.</div>"
                "<p><a class='bt' href='/weekly_csv.zip' target='_blank' rel='noopener'>Download the last %d days (one ZIP)</a> &nbsp; <a class='bt g' href='/weekly_csv/run'>Make a copy now</a></p>"
                "<div class='m'>Last copy: %s%s</div>" % (KEEP_DAYS, WEEK_DAYS, WEEK_DAYS, _h.escape(_st["last"]), " (running now - reload in a minute)" if _st["running"] else ""))
+        if _is_admin():
+            orow = "".join("<tr><td>%s (%s)</td><td>%d</td><td>%s</td><td><a href='/weekly_csv/%s.zip' target='_blank' rel='noopener'>download this day</a></td></tr>"
+                           % (d, datetime.strptime(d, "%Y-%m-%d").strftime("%a"), len(o.get("orders", {})), _h.escape(str(o.get("saved", "-"))[11:16]), d)
+                           for d, o in ((d, _oload(d)) for d in order_days()[:10]))
+            tbl += ("<h3>DHAN ORDER BOOK (only you, the admin, see this and get it in the ZIP)</h3><div class='m'>Read from Dhan on weekdays after 15:45 and refreshed in the evening. In the ZIP: one dhan_orders file per day and "
+                    "dhan_orders_week.csv with all days in one sheet. Last read: %s</div>" % _h.escape(_ost["msg"])
+                    + (("<table><tr><th>Day</th><th>Orders</th><th>Saved at</th><th></th></tr>%s</table>" % orow) if orow else "<p>No order book saved yet.</p>"))
         return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Weekly CSV</title>' + css + "</head><body>" + top + tbl + "</body></html>"
     except Exception as e:
         return "<p>Weekly CSV page error: %s</p>" % _h.escape(str(e))
