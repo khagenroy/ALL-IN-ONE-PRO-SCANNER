@@ -1,3 +1,4 @@
+# VERSION: weekly_csv v5 (25 Dec 2026) = v4 + CSVs of scans that are switched off on /scan_switches are left out of the daily copy.
 # -*- coding: utf-8 -*-
 # VERSION: weekly_csv v4 (24 Dec 2026, Khagen: "the order book of dhan daily will be saved and weekends I will download") = v3 + DHAN ORDER BOOK: every weekday after 15:45 IST the day's order list is read
 #   from Dhan (read only) and kept on the disk; it is added to the same weekly ZIP and day ZIP, ONLY when the admin downloads (a guest gets the ZIP exactly as before). All other CSV copies are unchanged.
@@ -96,6 +97,14 @@ def _routes(app):
     return sorted(set(out))
 
 
+def _switched_off(rule):
+    try:
+        import scan_switch
+        return scan_switch.off_path(rule)
+    except Exception:
+        return False
+
+
 def snapshot(app, day=None, routes=None):
     """Copies every CSV page into csv_archive/<day>/. Returns the manifest dict. Never raises."""
     man = {"day": day, "made": "", "files": [], "skipped": 0, "errors": []}
@@ -117,6 +126,9 @@ def snapshot(app, day=None, routes=None):
         t0 = time.time()
         for rule, ep in (routes if routes is not None else _routes(app)):
             try:
+                if _switched_off(rule):                                 # v5: the CSV of a scan that is switched off is not copied again every day
+                    man["skipped"] += 1
+                    continue
                 with app.test_request_context(rule):
                     rv = app.view_functions[ep]()
                     resp = app.make_response(rv)

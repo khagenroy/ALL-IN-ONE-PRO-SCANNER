@@ -1,3 +1,5 @@
+# VERSION: 25 Dec 2026 (v8) = v7 + the volume spurt backtest has a switch too.
+# (older) 25 Dec 2026 (v7) = v6 + ON / OFF switches for the scans (scan_switch.py, page /scan_switches). Nothing else changed.
 # VERSION: 18 Dec 2026 (v6) = v5 + new page 'Spurts Retracement Daily' /spurts_retrace_daily and download /spurts_retrace_daily.csv (stocks of the STRONG table of /spurt_daily waiting to cross the high of their spurt day). Nothing else changed.
 # VERSION: 17 Dec 2026 (v5) = v4.1 + ORB WATCH page /orb_watch (and orb_watch.csv, a tile on the home page) + every stock that comes to the Alerts page (Scanner tab) is watched for its 15-minute opening-range break (a 5-minute candle CLOSING above the range high or below the range low); the alert 'ORB 15-min BREAK UP/DOWN - SYMBOL' is written to the same Alerts page (see orb_watch.py). Nothing else changed.
 # VERSION: 16 Dec 2026 (v4.1) = v3 + new download /spurt10_daily.csv (and its link is added to the saved /spurt10 page at once) (one Spurt10 csv per day, see spurt10_live.py v2.7). Nothing else changed.
@@ -77,6 +79,15 @@ log = logging.getLogger("all-in-one-pro-live")
 IST = ZoneInfo("Asia/Kolkata")
 RESULTS_DIR = os.path.join(os.path.dirname(__file__), "results")
 
+def _sw(key):
+    """25 Dec 2026: False when this scan is switched off on /scan_switches (scan_switch.py). Any problem = the scan runs as before."""
+    try:
+        import scan_switch
+        return scan_switch.on(key)
+    except Exception:
+        return True
+
+
 AUTORUN = os.environ.get("LIVE_SCANNER_AUTORUN", "true").strip().lower() == "true"
 POLL_INTERVAL_SECONDS = int(os.environ.get("LIVE_SCANNER_INTERVAL_SECONDS", "600") or "600")  # 10 min
 SWING_AUTORUN = os.environ.get("SWING_SCANNER_AUTORUN", "true").strip().lower() == "true"
@@ -99,7 +110,7 @@ def _intraday_loop():
              f"{MARKET_OPEN[0]:02d}:{MARKET_OPEN[1]:02d}-{MARKET_CLOSE[0]:02d}:{MARKET_CLOSE[1]:02d} IST, Mon-Fri.")
     while True:
         try:
-            if _within_market_hours(datetime.now(IST)):
+            if _within_market_hours(datetime.now(IST)) and _sw("scanner"):
                 t0 = time.monotonic()
                 try:
                     import live_scanner
@@ -155,7 +166,7 @@ def _swing_loop():
     last_attempt = 0.0
     while True:
         try:
-            if _swing_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= SWING_RETRY_COOLDOWN_SECONDS:
+            if _sw("swing") and _swing_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= SWING_RETRY_COOLDOWN_SECONDS:
                 last_attempt = time.monotonic()
                 try:
                     import live_scanner
@@ -200,7 +211,7 @@ def _gainers_loop():
     last_attempt = 0.0
     while True:
         try:
-            if _gainers_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= GAINERS_RETRY_COOLDOWN_SECONDS:
+            if _sw("gainers") and _gainers_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= GAINERS_RETRY_COOLDOWN_SECONDS:
                 last_attempt = time.monotonic()
                 try:
                     import gainers_study
@@ -245,7 +256,7 @@ def _volspurt_loop():
     last_attempt = 0.0
     while True:
         try:
-            if _volspurt_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= VOLSPURT_RETRY_COOLDOWN_SECONDS:
+            if _sw("volspurt") and _volspurt_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= VOLSPURT_RETRY_COOLDOWN_SECONDS:
                 last_attempt = time.monotonic()
                 try:
                     import volume_spurt_study
@@ -290,7 +301,7 @@ def _spurtpb_loop():
     last_attempt = 0.0
     while True:
         try:
-            if _spurtpb_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= SPURTPB_RETRY_COOLDOWN_SECONDS:
+            if _sw("spurtpb") and _spurtpb_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= SPURTPB_RETRY_COOLDOWN_SECONDS:
                 last_attempt = time.monotonic()
                 try:
                     import spurt_pullback_study
@@ -335,7 +346,7 @@ def _sma200_loop():
     last_attempt = 0.0
     while True:
         try:
-            if _sma200_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= SMA200_RETRY_COOLDOWN_SECONDS:
+            if _sw("sma200") and _sma200_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= SMA200_RETRY_COOLDOWN_SECONDS:
                 last_attempt = time.monotonic()
                 try:
                     import sma200_study
@@ -379,7 +390,7 @@ def _confluence_loop():
     last_attempt = 0.0
     while True:
         try:
-            if _confluence_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= CONFLUENCE_RETRY_COOLDOWN_SECONDS:
+            if _sw("best") and _confluence_due(datetime.now(IST)) and (time.monotonic() - last_attempt) >= CONFLUENCE_RETRY_COOLDOWN_SECONDS:
                 last_attempt = time.monotonic()
                 try:
                     import confluence_study
@@ -445,6 +456,12 @@ try:
     import invest_live  # noqa: F401
 except Exception as _e:
     log.error(f"Start-up import of spurt10_live / invest_live failed: {_e}")
+try:                                                     # 25 Dec 2026: ON / OFF switches for the scans (page /scan_switches)
+    import scan_switch
+    scan_switch.apply()
+    scan_switch.install(app)
+except Exception as _e:
+    log.error(f"Scan switches could not start (all scans run as before): {_e}")
 
 OIZONES_AUTORUN = os.environ.get("OIZONES_AUTORUN", "true").strip().lower() == "true"
 
@@ -1684,6 +1701,14 @@ _S10_PARTS = [("main", "Top 30 spurt", None), ("early", "Early spurt (forming)",
               ("news", "Left out: news", "Spurt stocks with news today"), ("thin", "Illiquid", "Illiquid stocks with a volume spurt")]
 
 
+def _off_page(path):
+    try:
+        import scan_switch
+        return scan_switch.off_path(path)
+    except Exception:
+        return False
+
+
 def _s10_part(key: str):
     path = os.path.join(RESULTS_DIR, "spurt10.html")
     if not os.path.exists(path):
@@ -1718,7 +1743,7 @@ def _s10_part(key: str):
             chunks[k] = core[pos:(marks[n + 1][0] if n + 1 < len(marks) else len(core))]
         tabs = '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px">' + "".join(
             f'<a href="/spurt10_{k}" style="padding:5px 12px;border:1px solid #222;border-radius:5px;text-decoration:none;'
-            + ("background:#222;color:#fff" if k == key else "color:#222;background:#fff") + f'">{lab}</a>' for k, lab, _n in _S10_PARTS) + (
+            + ("background:#222;color:#fff" if k == key else "color:#222;background:#fff") + f'">{lab}</a>' for k, lab, _n in _S10_PARTS if not _off_page("/spurt10_" + k)) + ("" if _off_page("/depth") else
             '<a href="/depth" style="padding:5px 12px;border:1px solid #222;border-radius:5px;text-decoration:none;color:#222;background:#fff">Bids / Offers</a>') + "</div>"
         if key == "early":                                           # ADDED 5 Nov: live page of the early volume spurt check (kept in memory by spurt10_live)
             import spurt10_live as _s10

@@ -1,4 +1,5 @@
-# VERSION: 18 Dec 2026 = home page: /spurts_retrace_daily added to the 'Spurt scanners' tile. Nothing else changed.
+# VERSION: 25 Dec 2026 = starts ipo_high.py (new page /ipo_high) and lists it on the home page; pages whose scan is switched off on /scan_switches are not shown. Nothing else changed.
+# (older) VERSION: 18 Dec 2026 = home page: /spurts_retrace_daily added to the 'Spurt scanners' tile. Nothing else changed.
 # -*- coding: utf-8 -*-
 # VERSION: auth_gate v+csv18 (14 Dec 2026) = v+csv17 + the dark Alerts page always wins on /alerts: after a restart (14 Dec 11:06 memory restart) the old Alert register page of spurt10_live could register the same address first and show instead. Nothing else changed.
 # (older) VERSION: auth_gate v+csv17 (13 Dec 2026) = v+csv16 + starts box_watch.py (BOX WATCH, record only, page /box_watch) and weekly_csv.py (one weekly ZIP of every CSV page, page /weekly_csv) and lists both in the Combo / First volume tile. Nothing else changed.
@@ -491,6 +492,11 @@ def install(app):
     except Exception as _e:
         print("[weekly_csv] not started:", _e, flush=True)
     try:
+        import ipo_high              # 25 Dec 2026: IPO HIGH, new stocks crossing their listing-day high / all-time high
+        ipo_high.install(app)
+    except Exception as _e:
+        print("[ipo_high] not started:", _e, flush=True)
+    try:
         import order_wins
         order_wins.install(app)
     except Exception as _e:
@@ -705,7 +711,7 @@ def add_menu(app):
         ("Spurt scanners", ["/spurt10", "/spurt10_history", "/zone_touch", "/spurt_daily", "/spurts_retrace_daily", "/spurt_daily_follow", "/daily_rej", "/daily_zone", "/daily_weak", "/spurt_flush", "/spurt_red", "/spurt_buy", "/spurt_sweep", "/spurt_sell", "/spurt_paper", "/spurtpb", "/volspurt", "/spz"]),
         ("Spurt10 sections", ["/spurt10_main", "/spurt10_all_in_one_pro_signals", "/spurt10_all_in_one_pro_signals_daily", "/spurt10_early", "/spurt10_ob", "/spurt10_wick", "/spurt10_rejres", "/spurt10_rejsup", "/spurt10_engbull", "/spurt10_engbear", "/spurt10_room", "/spurt10_roomdown", "/spurt10_zsell", "/spurt10_upper", "/spurt10_gap", "/spurt10_orb", "/spurt10_watch", "/spurt10_news", "/spurt10_thin", "/depth"]),
         ("SMA / Trend", ["/sma200", "/sma200now", "/trendnow"]),
-        ("Daily scan / Swing / Plan", ["/swing_combo", "/fundamentals", "/order_wins", "/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
+        ("Daily scan / Swing / Plan", ["/swing_combo", "/fundamentals", "/order_wins", "/ipo_high", "/ipo_high/run", "/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
         ("Combo / First volume / Carry-over", ["/sma3_cross", "/box_watch", "/weekly_csv", "/combo_early", "/combo_carry", "/combo_carry_run", "/combo_plan", "/combo_missed", "/early_follow"]),          # 4 Dec: its own tile (before these were lost in "Other")
         ("Practice trading", ["/scanner_paper", "/paper", "/paper/history", "/paper/leaderboard", "/paper/help"]),
         ("OI zones / ORB", ["/oizones", "/oizones_signals", "/orb", "/orb_watch"]),
@@ -747,7 +753,14 @@ def add_menu(app):
         groups, csvs, owner, orphan = catalog()
         admin = _admin()
         allowed = None if admin else set((_load().get(session.get("user", "")) or {}).get("pages") or [])
-        ok = (lambda x: True) if admin else (lambda x: x in allowed)
+        def ok(x):                               # 25 Dec 2026: a page whose scan is switched off (/scan_switches) is not shown
+            try:
+                import scan_switch
+                if scan_switch.off_path(x):
+                    return False
+            except Exception:
+                pass
+            return admin or x in allowed
 
         def chips(p):
             out = ""
@@ -796,7 +809,7 @@ def add_menu(app):
         if not cards.count("<h3>") > 1:
             cards = cards + "<section><h3>Welcome</h3><div class=r>No pages have been allocated to your account yet. Ask the admin.</div></section>"
         who = escape(str(session.get("user", "")))
-        top = ("<a href='/alerts' target=_blank rel=noopener>Alerts</a>" + (" &middot; <a href='/admin/users'>Manage users</a>" if admin else "") + f" &middot; <a href='/password'>Password</a> &middot; <a href='/logout'>Logout ({who})</a>")
+        top = ("<a href='/alerts' target=_blank rel=noopener>Alerts</a>" + (" &middot; <a href='/admin/users'>Manage users</a> &middot; <a href='/scan_switches'>Scan switches</a>" if admin else "") + f" &middot; <a href='/password'>Password</a> &middot; <a href='/logout'>Logout ({who})</a>")
         css = (_ART_CSS + "body{margin:0;background:" + _BG + ";background-attachment:fixed;min-height:100vh;color:#e6e9ef;font-family:system-ui,Arial,sans-serif}.t{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid #2f3a50;background:rgba(11,15,22,.75);backdrop-filter:blur(6px);font-size:14px;gap:10px;flex-wrap:wrap}"
                ".g{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;padding:12px 14px}section{background:rgba(24,29,39,.82);border:1px solid #2f3a50;border-radius:12px;padding:10px 12px;box-shadow:0 6px 20px rgba(0,0,0,.35);transition:transform .15s,border-color .15s}section:hover{transform:translateY(-2px);border-color:#4a6fb0}"
                "h3{margin:0 0 6px;font-size:13px;color:#8fb4ff;text-transform:uppercase;letter-spacing:.5px}.r{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:2px 0;font-size:13px;break-inside:avoid}@media(min-width:760px){.w2{grid-column:span 2}.w2 .cols{column-count:2;column-gap:16px}}"
