@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# VERSION: fundamentals v28 (20 Dec 2026) = v27 + ETFs, index funds, gilt / gold funds and mutual funds are NOT stocks and are left out (Khagen saw QNIFTY, SBIGOLD, SBIBANKNIF ... in the list: 'listed all ETF and mutual fund also'): (1) Yahoo says what a symbol is (quoteType ETF / MUTUALFUND / INDEX) and the record is marked fund; (2) the names in Dhan's scrip master (ETF, BEES, FUND, GILT, LIQUID, INDEX, NIFTY, SENSEX ...) are used to leave them out of the stock list; (3) funds are hidden from the list, the CSV and the counts and are not read again.
+# VERSION: fundamentals v29 (25 Dec 2026, Khagen: 'update the pledge percentage') = v28 + admin page /fundamentals/pledge: paste the pledge list of Screener.in (or a CSV) and the pledge % of all those stocks is filled in one go, the grades are worked out again, and fundamentals.csv shows it (new last columns pledge_from, pledge_date). A pledge typed by hand for one stock still wins. Nothing else changed.
+# (older) VERSION: fundamentals v28 (20 Dec 2026) = v27 + ETFs, index funds, gilt / gold funds and mutual funds are NOT stocks and are left out (Khagen saw QNIFTY, SBIGOLD, SBIBANKNIF ... in the list: 'listed all ETF and mutual fund also'): (1) Yahoo says what a symbol is (quoteType ETF / MUTUALFUND / INDEX) and the record is marked fund; (2) the names in Dhan's scrip master (ETF, BEES, FUND, GILT, LIQUID, INDEX, NIFTY, SENSEX ...) are used to leave them out of the stock list; (3) funds are hidden from the list, the CSV and the counts and are not read again.
 # (older) VERSION: fundamentals v27 (20 Dec 2026) = v26 + NEW-DATA ALERT (Khagen: 'I need alert when the scanner get some new data because then I know something may have to be put manually'): at the end of the Saturday/Sunday read ONE alert (phone, Telegram and the /alerts page, through early_follow.relay_alert) lists the stocks whose NEW data was found this week in ANY of the 15 points (a trend mark changed or newly read, a ratio newly read or its pass/fail flipped, a new quarter, a changed promoter holding) - and marks the ones where you typed numbers by hand (check them). The same list is shown in a box on /fundamentals. Alert only: no order, no change to the swing pages, no change to the grade.
 # (older) VERSION: fundamentals v26 (20 Dec 2026) = v25 + WARNING LINE for a very high promoter pledge (Q_PLEDGE_WARN = 30 %, top of file): red line on the stock page, red '! pledge X%' beside the grade in the list, 'warning' column in the CSV, 'WARNING:' text in the alert tags. The grade is NOT changed (Khagen: 'a warning line though it is strong').
 # (older) VERSION: fundamentals v25 (20 Dec 2026) = v24 + FIX symbols with & (GVT&D, M&M, J&KBANK...): the links were not encoded, so ?sym=GVT&D opened / SAVED the stock 'GVT' (Khagen: pledge saved but not shown in the list). Links are encoded now and old links are put together again.
@@ -49,6 +50,7 @@ few calls a day, not 500. Yahoo and NSE are free, unofficial sources: a field th
 Places NO order. Any error is caught and logged.
 """
 import os
+import re
 import json
 import time
 import logging
@@ -646,6 +648,129 @@ def _apply_manual_six(rec, auto_first=False):
     return rec
 
 
+# ------------------------------------------------------------------ v29: pledge % of many stocks from a pasted list
+PLEDGE_PATH = os.path.join(RESULTS_DIR, "pledge_list.json")      # {"rows": {SYMBOL: [value, "DD-MM-YYYY"]}, "zero": "DD-MM-YYYY" or ""}
+_pl_cache = {"mt": None, "d": {"rows": {}, "zero": ""}}
+
+
+def _pl_load():
+    try:
+        mt = os.stat(PLEDGE_PATH).st_mtime_ns
+        if mt != _pl_cache["mt"]:
+            with open(PLEDGE_PATH) as f:
+                d = json.load(f)
+            _pl_cache.update(mt=mt, d={"rows": dict(d.get("rows") or {}), "zero": d.get("zero") or ""})
+    except FileNotFoundError:
+        _pl_cache.update(mt=None, d={"rows": {}, "zero": ""})
+    except Exception as e:
+        log.warning("pledge list unreadable: %s", e)
+    return _pl_cache["d"]
+
+
+def _pl_apply(rec):
+    d = _pl_load()
+    x = d["rows"].get(str(rec.get("symbol", "")).upper()) or ([0.0, d["zero"]] if d["zero"] else None)
+    if x:
+        rec["pledge"] = x[0]
+        rec["pledge_from"], rec["pledge_date"] = ("Screener list" if x[0] or str(rec.get("symbol", "")).upper() in d["rows"] else "not in the full Screener list = 0"), x[1]
+    return rec
+
+
+def pledge_parse(text):
+    """Lines "SYMBOL,12.5" or a CSV with a header (NSE Code / Symbol + a column with 'pledg'). Returns ({symbol: value}, [lines that could not be used])."""
+    import csv as _csv
+    rows = [r for r in _csv.reader(str(text or "").lstrip("\ufeff").replace("\t", ",").splitlines()) if any(c.strip() for c in r)]
+    out, bad = {}, []
+    ci, cp = 0, 1
+    for r in rows:
+        low = [c.strip().lower() for c in r]
+        if any("pledg" in c for c in low) and any(c in ("nse code", "nse", "symbol", "nse symbol", "stock") for c in low):
+            ci = next(i for i, c in enumerate(low) if c in ("nse code", "nse", "symbol", "nse symbol", "stock"))
+            cp = next(i for i, c in enumerate(low) if "pledg" in c)
+            continue
+        try:
+            sym = r[ci].strip().upper()
+            v = float(r[cp].replace("%", "").strip())
+            if not re.match(r"^[A-Z0-9][A-Z0-9&\-]{0,19}$", sym) or sym.isdigit() or not 0 <= v <= 100:
+                raise ValueError
+            out[sym] = round(v, 2)
+        except Exception:
+            bad.append(", ".join(r)[:60])
+    return out, bad
+
+
+def pledge_import(text, zero=False):
+    """Adds the pasted rows to the list and works out the grade of every saved stock again. Returns a message."""
+    new, bad = pledge_parse(text)
+    if not new and not zero:
+        return "NOT saved: no line with an NSE symbol and a pledge % was found"
+    day = time.strftime("%d-%m-%Y", time.gmtime(time.time() + 19800))
+    with _lock:
+        d = _pl_load()
+        d = {"rows": dict(d["rows"]), "zero": d["zero"]}
+        d["rows"].update({k: [v, day] for k, v in new.items()})
+        if zero:
+            if len(d["rows"]) < 300:
+                return "NOT saved: only %d stocks are in the list, so it cannot be the full list yet. Paste all pages first." % len(d["rows"])
+            d["zero"] = day
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+        with open(PLEDGE_PATH + ".tmp", "w") as f:
+            json.dump(d, f)
+        os.replace(PLEDGE_PATH + ".tmp", PLEDGE_PATH)
+        db = _load()
+        hit = ch = 0
+        for k, rec in db.items():
+            if is_fund(rec) or not (k in new or zero):
+                continue
+            g0 = rec.get("grade")
+            regrade(rec)
+            hit += 1
+            ch += rec.get("grade") != g0
+        _save(db)
+    return "Saved %d stocks (%d in the list now). %d of the checked stocks updated, grade changed for %d.%s" % (
+        len(new), len(d["rows"]), hit, ch, (" Not used: %d line(s), for example: %s" % (len(bad), bad[0])) if bad else "")
+
+
+def pledge_clear():
+    with _lock:
+        syms = set(_pl_load()["rows"])
+        z = bool(_pl_load()["zero"])
+        if os.path.exists(PLEDGE_PATH):
+            os.remove(PLEDGE_PATH)
+        _pl_cache.update(mt=None, d={"rows": {}, "zero": ""})
+        db = _load()
+        for k, rec in db.items():
+            if (z or k in syms) and rec.pop("pledge_from", None):
+                rec.pop("pledge_date", None)
+                rec["pledge"] = None
+                regrade(rec)
+        _save(db)
+    return "The pledge list was removed."
+
+
+def pledge_html(msg=""):
+    import html as _h
+    d = _pl_load()
+    rows = "".join("<tr><td><a href='/fundamentals?sym=%s'>%s</a></td><td>%.2f</td><td>%s</td></tr>" % (_q(k, safe=""), _h.escape(k), v[0], _h.escape(v[1])) for k, v in sorted(d["rows"].items(), key=lambda x: -x[1][0]))
+    return (r"""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Pledge list</title><style>body{font-family:system-ui,sans-serif;margin:14px;background:#0f1218;color:#e6e9ef}
+.m{color:#aab;font-size:14px;max-width:900px;line-height:1.6}a{color:#6cb6ff}#p{min-height:90px;max-height:160px;overflow:auto;border:2px dashed #4a5a78;border-radius:8px;padding:10px;background:#fff;color:#222;max-width:900px}textarea{width:100%%;max-width:900px;height:170px;background:#1b2230;color:#e6e9ef;border:1px solid #2a3140;border-radius:8px;padding:8px;font-family:monospace;box-sizing:border-box}
+button{background:#2563eb;color:#fff;border:0;border-radius:7px;padding:10px 18px;font-size:15px;cursor:pointer}#i{color:#f0b429;font-weight:700}.w{overflow:auto;max-height:60vh;display:inline-block;margin-top:8px}.w table{display:table!important;border-collapse:separate;border-spacing:0}.w th,.w td{border-right:1px solid #2a3140;border-bottom:1px solid #2a3140;padding:6px 12px}.w th{position:sticky;top:0;background:#1b2230}</style></head><body>
+<h2>PROMOTER PLEDGE - fill many stocks in one go</h2>%s<div class=m><b>1.</b> On Screener.in open your <b>Pledged percentage</b> page, 50 results per page. Press <b>Ctrl+A</b>, then <b>Ctrl+C</b>.<br><b>2.</b> Click in the white box and press <b>Ctrl+V</b>. The stock symbols and pledge %% appear below it.<br>
+<b>3.</b> Do the same for the next pages. They are added to the same list.<br><b>4.</b> Press <b>Save</b>.</div><p><div id=p contenteditable=true></div><p id=i></p>
+<form method=post><textarea name=t id=t placeholder='SYMBOL,pledge    (or paste a CSV with the columns NSE Code and Pledged percentage)'></textarea>
+<p class=m><label><input type=checkbox name=zero value=1> I have pasted <b>ALL</b> pages: write 0%% for every other stock. (Leave this empty if you are not sure.)</label></p><button name=save value=1>Save</button></form>
+<h3>In the list now: %d stocks%s</h3>%s<form method=post onsubmit="return confirm('Remove the whole pledge list?')"><p><button name=clear value=1 style='background:#7a1f1f'>Remove the whole list</button></p></form><p><a href='/fundamentals'>Fundamentals</a> &middot; <a href='/fundamentals.csv'>Fundamentals CSV</a> &middot; <a href='/'>Home</a></p>
+<script>(function(){var p=document.getElementById('p'),t=document.getElementById('t'),n=document.getElementById('i');p.addEventListener('paste',function(ev){ev.preventDefault();var h=(ev.clipboardData||window.clipboardData).getData('text/html');
+if(!h){n.textContent='No table found in what you copied. Copy the page itself with Ctrl+A, Ctrl+C.';return}
+var d=new DOMParser().parseFromString(h,'text/html'),have={},add=0,bse=0,col=-1,nopl=true;t.value.split('\n').forEach(function(l){var a=l.split(',');if(a[0])have[a[0].trim()]=1});
+[].forEach.call(d.querySelectorAll('tr'),function(r){var c=[].slice.call(r.children),k=-1;c.forEach(function(x,i){if(/pledg/i.test(x.textContent)&&!x.querySelector('a[href*="/company/"]'))k=i});if(k>=0){col=k;nopl=false;return}
+var a=r.querySelector('a[href*="/company/"]');if(!a||col<0||!c[col])return;var m=/\/company\/([^\/?#]+)/.exec(a.getAttribute('href')||''),v=parseFloat(c[col].textContent.replace(/[%%,\s]/g,''));if(!m||isNaN(v))return;var s=decodeURIComponent(m[1]).toUpperCase();
+if(/^\d+$/.test(s)){bse++;return}if(have[s])return;have[s]=1;add++;t.value+=(t.value&&!/\n$/.test(t.value)?'\n':'')+s+','+v});
+n.textContent=nopl?'The Pledged column was not found in what you copied. Copy the whole page with Ctrl+A.':add+' stocks added, '+Object.keys(have).length+' ready to save.'+(bse?' '+bse+' BSE-only companies left out.':'')+' Paste the next page or press Save.'})})()</script></body></html>"""
+            % (("<p style='color:%s'><b>%s</b></p>" % ("#ff8a80" if msg.startswith("NOT") else "#69f0ae", _h.escape(msg))) if msg else "", len(d["rows"]),
+               (", all other stocks = 0%% (since %s)" % _h.escape(d["zero"])) if d["zero"] else "", ("<div class=w><table><tr><th>Stock</th><th>Pledge %%</th><th>Entered</th></tr>%s</table></div>" % rows) if rows else ""))
+
+
 def _apply_manual_ratios(rec, auto_first=False):
     sym = str(rec.get("symbol", "")).upper()
     m = _man_load().get(sym)
@@ -656,6 +781,11 @@ def _apply_manual_ratios(rec, auto_first=False):
                     _man_drop(sym, "ratios", k)
                     continue
                 rec[k] = m["ratios"][k]
+    typed = _man_load().get(sym) or {}
+    if (typed.get("ratios") or {}).get("pledge") is None:
+        _pl_apply(rec)                                        # v29: the pasted Screener list (a number typed by hand for this stock wins)
+    else:
+        rec["pledge_from"], rec["pledge_date"] = "typed by you", typed.get("date", "")
     if auto_first and rec.get("manual"):                  # v24: every typed number may have been dropped just now -> take the star away
         m = _man_load().get(sym)
         if not m or not any(m.get(k) for k in ("series", "ratios", "extra")):
@@ -1132,10 +1262,10 @@ def csv_text():
     o = io.StringIO()
     w = _csv.writer(o)
     w.writerow(["symbol", "grade", "points", "known_checks", "market_cap_cr", "price", "pe", "book_value", "promoter_pct", "debt_cr", "reserve_cr", "reserve_to_debt", "net_profit_cr", "op_cash_flow_cr",
-                "eps_trend", "debt_trend", "reserve_trend", "net_profit_trend", "promoter_trend", "ocf_trend", "six_checks_points", "six_checks_known", "ratio_points", "ratio_known", "manual", "roce_pct", "roe_pct", "debt_to_equity", "pledge_pct", "sales_growth_pct", "profit_growth_pct", "opm_pct", "peg", "current_ratio", "read_on", "warning"])
+                "eps_trend", "debt_trend", "reserve_trend", "net_profit_trend", "promoter_trend", "ocf_trend", "six_checks_points", "six_checks_known", "ratio_points", "ratio_known", "manual", "roce_pct", "roe_pct", "debt_to_equity", "pledge_pct", "sales_growth_pct", "profit_growth_pct", "opm_pct", "peg", "current_ratio", "read_on", "warning", "pledge_from", "pledge_date"])
     for r in rows:
         w.writerow([r.get("symbol"), r.get("grade"), r.get("points"), r.get("known"), r.get("mcap"), r.get("price"), r.get("pe"), r.get("bv"), r.get("prom"), r.get("debt"), r.get("reserve"), r.get("r2d"),
-                    r.get("np"), r.get("ocf"), r.get("eps_t"), r.get("debt_t"), r.get("res_t"), r.get("np_t"), r.get("prom_t"), r.get("ocf_t"), r.get("p6"), r.get("k6"), r.get("q_points"), r.get("q_known"), "yes" if r.get("manual") else "", r.get("roce"), r.get("roe"), r.get("de"), r.get("pledge"), r.get("sg"), r.get("pg"), r.get("opm"), r.get("peg"), r.get("cr"), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0))), warn(r)])
+                    r.get("np"), r.get("ocf"), r.get("eps_t"), r.get("debt_t"), r.get("res_t"), r.get("np_t"), r.get("prom_t"), r.get("ocf_t"), r.get("p6"), r.get("k6"), r.get("q_points"), r.get("q_known"), "yes" if r.get("manual") else "", r.get("roce"), r.get("roe"), r.get("de"), r.get("pledge"), r.get("sg"), r.get("pg"), r.get("opm"), r.get("peg"), r.get("cr"), time.strftime("%d-%m-%Y", time.localtime(r.get("t", 0))), warn(r), r.get("pledge_from", ""), r.get("pledge_date", "")])
     return o.getvalue()
 
 
@@ -1365,6 +1495,17 @@ def install(app=None):
                     except Exception as e:
                         msg = "error: %s" % str(e)[:100]
                 return manual_html(sym, msg)
+            def _pledge():
+                if not _admin_only():
+                    return Response("This page is for the admin login only.", status=403)
+                msg = ""
+                if request.method == "POST":
+                    try:
+                        msg = pledge_clear() if request.form.get("clear") else pledge_import(request.form.get("t", ""), bool(request.form.get("zero")))
+                    except Exception as e:
+                        msg = "NOT saved: %s" % str(e)[:100]
+                return pledge_html(msg)
+            app.add_url_rule("/fundamentals/pledge", "fundamentals_pledge", _pledge, methods=["GET", "POST"])
             app.add_url_rule("/fundamentals.csv", "fundamentals_csv", _csv)
             app.add_url_rule("/fundamentals/manual", "fundamentals_manual", _manual, methods=["GET", "POST"])
             app.add_url_rule("/fundamentals/probe", "fundamentals_probe", lambda: probe_html(_sym_arg(request) or "HFCL"))
