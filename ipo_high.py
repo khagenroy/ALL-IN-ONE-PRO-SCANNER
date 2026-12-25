@@ -1,4 +1,5 @@
-# VERSION: ipo_high v1 (25 Dec 2026, Khagen: "can we have IPO list and when they are crossing their listing high") = NEW FILE. Reads prices only; places no order and changes no other page.
+# VERSION: ipo_high v2 (25 Dec 2026, Khagen: "header should be freeze") = v1 + the table scrolls in its own box, the header row and the Stock column stay in place. Nothing else changed.
+# (older) ipo_high v1 (25 Dec 2026, Khagen: "can we have IPO list and when they are crossing their listing high") = NEW FILE. Reads prices only; places no order and changes no other page.
 """
 IPO HIGH - every NSE main-board stock listed in the last IPO_DAYS days, and when it crosses its LISTING-DAY HIGH or its ALL-TIME HIGH.
 
@@ -445,7 +446,7 @@ def page_html():
         body = "<tr><td colspan=13>No list yet. %s</td></tr>" % ("It is being built now." if _st["busy"] else "It is built by itself when the market is closed, or press Build / refresh now.")
     busy = "<p><b>Working: %s, %d of %d. Reload this page later.</b></p>" % (e(_st["busy"]), _st["done"], _st["todo"]) if _st["busy"] else ""
     return ("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>IPO high</title><style>body{font-family:system-ui,sans-serif;background:#0b0f19;color:#e6edf3;margin:14px}"
-            ".m{color:#9fb0c0;max-width:1000px;font-size:14px}.w{overflow-x:auto}table{border-collapse:collapse;font-size:14px}th,td{border:1px solid #2a3140;padding:6px 9px;text-align:left;white-space:nowrap}th{background:#18202e}a{color:#7ab8ff}</style></head><body>"
+            ".m{color:#9fb0c0;max-width:1000px;font-size:14px}.w{overflow:auto;max-height:calc(100vh - 150px);max-width:100%%;border:1px solid #2a3140}.w table{display:table;overflow:visible;max-width:none;border-collapse:separate;border-spacing:0;font-size:14px}.w th,.w td{border:0;border-right:1px solid #2a3140;border-bottom:1px solid #2a3140;padding:6px 9px;text-align:left;white-space:nowrap}.w tr{background:#0b0f19}.w th{position:sticky!important;top:0;z-index:3;background:#18202e!important}.w td:first-child{position:sticky;left:0;z-index:2;background:inherit}.w th:first-child{left:0;z-index:4}a{color:#7ab8ff}</style></head><body>"
             "<h2>IPO HIGH - stocks listed in the last %d days (%d)</h2><div class='m'>When a new stock crosses its <b>listing-day high</b> or its <b>all-time high</b>. Green row = crossed today. An alert is sent once, when the price is above the level in two looks "
             "a minute apart and the stock is liquid: the FIRST time above the listing high, or a new all-time high when the old one is at least %d trading days old. NSE main board only (no SME); a demerged company also counts as a new listing. "
             "Information only, not advice.</div>%s<p class='m'>Levels read: %s. Prices at: %s. <a href='/ipo_high.csv'>CSV</a> | <a href='/ipo_high_events.csv'>All crossings CSV</a> | <a href='/ipo_high/run'>Build / refresh now</a></p>"
