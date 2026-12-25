@@ -1,4 +1,5 @@
-# VERSION: 25 Dec 2026 = starts ipo_high.py (new page /ipo_high) and lists it on the home page; pages whose scan is switched off on /scan_switches are not shown. Nothing else changed.
+# VERSION: 25 Dec 2026 (b) = also starts event_scanner.py (new page /event_scanner), lists it on the home page, and the Alerts page has a new topic EVENTS. Nothing else changed.
+# (older) 25 Dec 2026 = starts ipo_high.py (new page /ipo_high) and lists it on the home page; pages whose scan is switched off on /scan_switches are not shown. Nothing else changed.
 # (older) VERSION: 18 Dec 2026 = home page: /spurts_retrace_daily added to the 'Spurt scanners' tile. Nothing else changed.
 # -*- coding: utf-8 -*-
 # VERSION: auth_gate v+csv18 (14 Dec 2026) = v+csv17 + the dark Alerts page always wins on /alerts: after a restart (14 Dec 11:06 memory restart) the old Alert register page of spurt10_live could register the same address first and show instead. Nothing else changed.
@@ -226,7 +227,7 @@ def _feed_icon(title):
     return "\U0001F514"
 
 
-_TOPICS = (("all", "All alerts"), ("scanner", "Scanner"), ("bridge", "Dhan bridge"), ("fno", "F&O scanner"), ("swing", "Swing signals"))
+_TOPICS = (("all", "All alerts"), ("scanner", "Scanner"), ("bridge", "Dhan bridge"), ("fno", "F&O scanner"), ("swing", "Swing signals"), ("event", "Events"))
 
 
 def _topic(r):
@@ -236,6 +237,8 @@ def _topic(r):
         return "bridge"
     if t.startswith("[F&O]"):
         return "fno"
+    if t.startswith("[EVENT]"):
+        return "event"
     if t.upper().startswith(("SWING", "[SWING]", "EARLY SWING")):
         return "swing"
     return "scanner"
@@ -497,6 +500,11 @@ def install(app):
     except Exception as _e:
         print("[ipo_high] not started:", _e, flush=True)
     try:
+        import event_scanner         # 25 Dec 2026: reminders for Budget / RBI / Parliament days + big news watch
+        event_scanner.install(app)
+    except Exception as _e:
+        print("[event_scanner] not started:", _e, flush=True)
+    try:
         import order_wins
         order_wins.install(app)
     except Exception as _e:
@@ -711,7 +719,7 @@ def add_menu(app):
         ("Spurt scanners", ["/spurt10", "/spurt10_history", "/zone_touch", "/spurt_daily", "/spurts_retrace_daily", "/spurt_daily_follow", "/daily_rej", "/daily_zone", "/daily_weak", "/spurt_flush", "/spurt_red", "/spurt_buy", "/spurt_sweep", "/spurt_sell", "/spurt_paper", "/spurtpb", "/volspurt", "/spz"]),
         ("Spurt10 sections", ["/spurt10_main", "/spurt10_all_in_one_pro_signals", "/spurt10_all_in_one_pro_signals_daily", "/spurt10_early", "/spurt10_ob", "/spurt10_wick", "/spurt10_rejres", "/spurt10_rejsup", "/spurt10_engbull", "/spurt10_engbear", "/spurt10_room", "/spurt10_roomdown", "/spurt10_zsell", "/spurt10_upper", "/spurt10_gap", "/spurt10_orb", "/spurt10_watch", "/spurt10_news", "/spurt10_thin", "/depth"]),
         ("SMA / Trend", ["/sma200", "/sma200now", "/trendnow"]),
-        ("Daily scan / Swing / Plan", ["/swing_combo", "/fundamentals", "/order_wins", "/ipo_high", "/ipo_high/run", "/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
+        ("Daily scan / Swing / Plan", ["/event_scanner", "/swing_combo", "/fundamentals", "/order_wins", "/ipo_high", "/ipo_high/run", "/daily_scan", "/daily_scan/run", "/plan", "/plan/today", "/swing_signals", "/swing_signals/run", "/daily_strong", "/daily_zone/run", "/invest"]),          # 21 Nov: the swing / investing pages together (Investing had only one button)
         ("Combo / First volume / Carry-over", ["/sma3_cross", "/box_watch", "/weekly_csv", "/combo_early", "/combo_carry", "/combo_carry_run", "/combo_plan", "/combo_missed", "/early_follow"]),          # 4 Dec: its own tile (before these were lost in "Other")
         ("Practice trading", ["/scanner_paper", "/paper", "/paper/history", "/paper/leaderboard", "/paper/help"]),
         ("OI zones / ORB", ["/oizones", "/oizones_signals", "/orb", "/orb_watch"]),
@@ -985,8 +993,8 @@ def add_alerts_page(app):
                "if(!document.hidden&&document.hasFocus()){put(mx);n=0}document.title=(n?'('+n+') ':'')+base;icon(n>0)}"
                "show();document.addEventListener('visibilitychange',show);window.addEventListener('focus',show);var fresh=false;function poll(){fetch('/alerts?json=1',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(a){if(!a||!a.length)return;var m=Math.max.apply(null,a);if(m>mx){mx=m;T=a;if(!document.hidden&&document.hasFocus()){location.reload()}else{show()}}}).catch(function(){})}setInterval(poll,5000)}catch(e){}})();</script>")
         _today2 = _ist_day(time.time())
-        _cnt = {"all": 0, "scanner": 0, "bridge": 0, "fno": 0, "swing": 0}
-        _tsmap = {"scanner": [], "bridge": [], "fno": [], "swing": []}
+        _cnt = {"all": 0, "scanner": 0, "bridge": 0, "fno": 0, "swing": 0, "event": 0}
+        _tsmap = {"scanner": [], "bridge": [], "fno": [], "swing": [], "event": []}
         for r in _all_rows:
             _tp = _topic(r)
             _tsmap[_tp].append(float(r.get("t", 0) or 0))
@@ -1004,7 +1012,7 @@ def add_alerts_page(app):
                f"<div class=agt><div class=agside>{side}</div><div class=agmain>__MAIN__</div></div>"
                "<script>(function(){try{var TS=" + json.dumps(_tsmap) + ",SEL=" + json.dumps(sel_t) + ",P='ag-tp-seen-';function mx(a){return a.length?Math.max.apply(null,a):0}"
                "function seen(t){var v=parseFloat(localStorage.getItem(P+t));if(isNaN(v)){v=mx(TS[t]);localStorage.setItem(P+t,String(v))}return v}"
-               "var tot=0;['scanner','bridge','fno','swing'].forEach(function(t){var s=seen(t),n=TS[t].filter(function(v){return v>s}).length;"
+               "var tot=0;['scanner','bridge','fno','swing','event'].forEach(function(t){var s=seen(t),n=TS[t].filter(function(v){return v>s}).length;"
                "if(SEL==='all'||SEL===t){localStorage.setItem(P+t,String(mx(TS[t])));n=0}tot+=n;"
                "var b=document.querySelector(\"a.agtp[data-t='\"+t+\"'] .agbd\");if(b&&n){b.textContent=n;b.style.display='inline-block'}});"
                "var ba=document.querySelector(\"a.agtp[data-t='all'] .agbd\");if(ba&&tot){ba.textContent=tot;ba.style.display='inline-block'}}catch(e){}})();</script>")

@@ -1,4 +1,5 @@
-# VERSION: scan_switch v2 (25 Dec 2026, Khagen: "make switches for all the scan" + "mention the dependency of each other") = v1 + a switch for every other scan (these start ON) + every card shows what the scan NEEDS and what NEEDS IT.
+# VERSION: scan_switch v3 (25 Dec 2026) = v2 + switches for the event reminders and the big news watch (event_scanner.py).
+# (older) scan_switch v2 (25 Dec 2026, Khagen: "make switches for all the scan" + "mention the dependency of each other") = v1 + a switch for every other scan (these start ON) + every card shows what the scan NEEDS and what NEEDS IT.
 # (older) v1 (25 Dec 2026, Khagen: "just keep the switch off for those marked scans, if required later I will make it on") = NEW FILE.
 """
 SCAN SWITCHES - one ON / OFF switch per scan, page /scan_switches (admin only). The scans marked by Khagen on 25 Dec 2026 start OFF, all the others start ON.
@@ -80,6 +81,8 @@ SCANS = {
     "spurtstudy": ("Spurt study (night, 21:30 to 06:00)", ["/spurt_study", "/spurt_study_stocks"], "", ""),
     "fundamentals": ("Fundamentals check (weekend)", ["/fundamentals"], "Off = no weekend reading of all companies. Grades already saved are still used by other pages.", ""),
     "orderwins": ("Order wins (NSE announcements)", ["/order_wins"], "", ""),
+    "events": ("Event reminders (Budget, RBI, holidays)", ["/event_scanner"], "Evening before, 8:45 AM on the day and 15 minutes before.", ""),
+    "bignews": ("Big news watch", [], "Reads news headlines every 5 minutes in market hours. Shown on the event_scanner page.", "events"),
     "ipohigh": ("IPO: above listing high / all-time high", ["/ipo_high", "/ipo_high_events"], "", ""),
 }
 FIRST_OFF = set("scanner sweep ob swing gainers spurtpb sma200 best oizones orb spz gapopen wick clean engulf room zsell upper gap s10orb news thin depth zonetouch dailyrej dailyweak spurtpaper signals signalsd deals".split())   # the ones marked on 25 Dec
@@ -88,7 +91,7 @@ GROUPS = [("Spurt scans in market hours", "spurt10 early spurtred spurtsell spur
           ("Section A / B scanner", "scanner sweep ob orb oizones spz swing best sma200 gainers spurtpb"),
           ("Daily candles", "spurtdaily dailylive dailytouch dailyrej retrace dailyfollow dailyzone dailystrong dailyweak signalsd dailyscan"),
           ("Swing and investing", "swingsig swingcombo invest"),
-          ("Studies and data", "volspurt spurtstudy fundamentals orderwins ipohigh deals")]
+          ("Studies and data", "volspurt spurtstudy fundamentals orderwins events bignews ipohigh deals")]
 
 
 def needs(key):
