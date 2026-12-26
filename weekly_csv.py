@@ -1,4 +1,6 @@
-# VERSION: weekly_csv v5 (25 Dec 2026) = v4 + CSVs of scans that are switched off on /scan_switches are left out of the daily copy.
+# VERSION: weekly_csv v6 (26 Dec 2026, Khagen: "why there is overlapping in the days") = v5 + the weekly ZIP is now ONE CALENDAR WEEK (Monday to Friday), not the last 7 saved days, so two weekly ZIPs never share a day.
+#   Before the first copy of a new week is made (Monday until 20:30) the button still gives the finished week. Second button: the week before. The daily copies and the order book saving are unchanged.
+# (older) VERSION: weekly_csv v5 (25 Dec 2026) = v4 + CSVs of scans that are switched off on /scan_switches are left out of the daily copy.
 # -*- coding: utf-8 -*-
 # VERSION: weekly_csv v4 (24 Dec 2026, Khagen: "the order book of dhan daily will be saved and weekends I will download") = v3 + DHAN ORDER BOOK: every weekday after 15:45 IST the day's order list is read
 #   from Dhan (read only) and kept on the disk; it is added to the same weekly ZIP and day ZIP, ONLY when the admin downloads (a guest gets the ZIP exactly as before). All other CSV copies are unchanged.
@@ -13,7 +15,7 @@ WHY
 HOW
   * Every weekday at 20:30 IST (after the close and after the last scan of the day) the scanner opens each CSV page of the app by itself (the same pages and the same files you get with the
     download links) and saves a copy in results/csv_archive/<date>/ (on the persistent disk when the disk is attached). A restart after 20:30 (or before 09:10 next morning) makes the missing snapshot at once.
-  * Page /weekly_csv shows the saved days; the button 'Download the last 7 days' gives ONE ZIP with a folder per day. A single day can be downloaded too, and a snapshot can be made by hand.
+  * Page /weekly_csv shows the saved days; the button 'Download this week' gives ONE ZIP of that calendar week (Monday to Friday) with a folder per day. A single day can be downloaded too, and a snapshot can be made by hand.
   * Copies older than KEEP_DAYS are deleted automatically.
 
 It only READS pages that already exist. Any error is caught and logged. Needs no settings.
@@ -38,7 +40,6 @@ ON = True
 SNAP_MIN = 20 * 60 + 30            # weekdays at this time (minutes of the day, IST) the daily copy is made (after the last scan of the day)
 CATCHUP_UNTIL = 9 * 60 + 10        # a weekday copy that was missed is still made until this time next morning (before the new day's scans overwrite the files)
 KEEP_DAYS = 14                     # days kept on the disk
-WEEK_DAYS = 7                      # days in the weekly ZIP
 MAX_BYTES = 60 * 1024 * 1024       # one file larger than this is not copied
 
 RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")      # the same folder as spurt10_live.RESULTS_DIR (app.py links it to the disk); spurt10_live is NOT imported here on purpose
@@ -180,6 +181,16 @@ def _tidy():
                 shutil.rmtree(p, ignore_errors=True)
     except Exception as e:
         log.warning("weekly_csv tidy failed: %s", e)
+
+
+def week_days(day_list, back=0):
+    """The saved days of ONE calendar week (Monday to Friday), newest first. back=0: the week of the newest saved day; back=1: the week before."""
+    if not day_list:
+        return [], "", ""
+    n = datetime.strptime(max(day_list), "%Y-%m-%d")
+    mon = n - timedelta(days=n.weekday() + 7 * back)
+    a, b = mon.strftime("%Y-%m-%d"), (mon + timedelta(days=4)).strftime("%Y-%m-%d")
+    return [d for d in sorted(day_list, reverse=True) if a <= d <= b], a, b
 
 
 def days():
@@ -492,13 +503,15 @@ def install(app=None):
             return redirect("/weekly_csv")
 
         def week_zip():
-            ds = [d for d, _m in days()][:WEEK_DAYS]
+            back = 1 if request.args.get("week") == "before" else 0
+            have = [d for d, _m in days()]
+            ds, a, b = week_days(have, back)
             od = []
             if _is_admin():
                 od = order_days()
-                od = [d for d in od if d >= ds[-1]] if ds else od[:WEEK_DAYS]
+                od = [d for d in od if a <= d <= b] if have else week_days(od, back)[0]
             if not ds and not od:
-                return "No copy saved yet. The first one is made at 20:30 on a weekday; or press 'Make a copy now' on /weekly_csv.", 404
+                return "No copy saved for this week. A copy is made at 20:30 on every weekday; or press 'Make a copy now' on /weekly_csv.", 404
             path, name = zip_file(ds, od, True)
 
             @after_this_request
@@ -535,6 +548,11 @@ def install(app=None):
         log.warning("weekly_csv install failed: %s", e)
 
 
+def _wl(ds, back):
+    w = week_days([d for d, _m in ds], back)[0]
+    return (" (%s to %s, %d days)" % (_dmy(w[-1])[:5], _dmy(w[0])[:5], len(w))) if w else " (no days saved)"
+
+
 def page_html():
     import html as _h
     try:
@@ -550,9 +568,9 @@ def page_html():
                      % (d, datetime.strptime(d, "%Y-%m-%d").strftime("%a"), nf, mb, _h.escape(str(m.get("made", "-")) if m else "-"), len(m.get("errors", [])) if m else 0, d))
         tbl = ("<table><tr><th>Day</th><th>CSV files</th><th>Size</th><th>Copy made at</th><th>Pages that failed</th><th></th></tr>%s</table>" % rows) if rows else "<p>No copy saved yet.</p>"
         top = ("<h2>WEEKLY CSV DOWNLOAD</h2><div class='m'>The scanner opens every CSV page of the app by itself on weekdays at 20:30 and keeps a copy for %d days. On Saturday or Sunday press the blue button: ONE ZIP with a folder "
-               "per day (the last %d saved days). Nothing else needs to be downloaded. Files are the same ones the normal CSV links give; an empty or missing page is left out.</div>"
-               "<p><a class='bt' href='/weekly_csv.zip' target='_blank' rel='noopener'>Download the last %d days (one ZIP)</a> &nbsp; <a class='bt g' href='/weekly_csv/run'>Make a copy now</a></p>"
-               "<div class='m'>Last copy: %s%s</div>" % (KEEP_DAYS, WEEK_DAYS, WEEK_DAYS, _h.escape(_st["last"]), " (running now - reload in a minute)" if _st["running"] else ""))
+               "per day (Monday to Friday of one week, so two weekly ZIPs never share a day). Nothing else needs to be downloaded. Files are the same ones the normal CSV links give; an empty or missing page is left out.</div>"
+               "<p><a class='bt' href='/weekly_csv.zip' target='_blank' rel='noopener'>Download this week%s</a> &nbsp; <a class='bt g' href='/weekly_csv.zip?week=before' target='_blank' rel='noopener'>The week before%s</a> &nbsp; <a class='bt g' href='/weekly_csv/run'>Make a copy now</a></p>"
+               "<div class='m'>Last copy: %s%s</div>" % (KEEP_DAYS, _wl(ds, 0), _wl(ds, 1), _h.escape(_st["last"]), " (running now - reload in a minute)" if _st["running"] else ""))
         if _is_admin():
             orow = "".join("<tr><td>%s (%s)</td><td>%d</td><td>%s</td><td><a href='/weekly_csv/%s.zip' target='_blank' rel='noopener'>download this day</a></td></tr>"
                            % (d, datetime.strptime(d, "%Y-%m-%d").strftime("%a"), len(o.get("orders", {})), _h.escape(str(o.get("saved", "-"))[11:16]), d)
