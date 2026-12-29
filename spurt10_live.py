@@ -1,3 +1,4 @@
+# VERSION: spurt10_live v2.8 (28 Dec 2026) = v2.7 + the circuit prices that are already in the Dhan quotes are kept for the new page /circuits (circuits.py). No extra Dhan calls, no signal changed.
 # VERSION: spurt10_live v2.7 (16 Dec 2026) = v2.6 + ONE CSV PER DAY: every cycle's top-30 rows that go into spurt10_history.csv are also appended to results/spurt10_daily/spurt10_YYYY-MM-DD.csv (this day only, same columns, keeps adding every cycle). Download: /spurt10_daily.csv (today / latest day) or /spurt10_daily.csv?date=YYYY-MM-DD. If the day's file is missing (e.g. after this upload) it is first rebuilt from that day's rows already in spurt10_history.csv. Nothing else changed; spurt10_history.csv is written exactly as before.
 # VERSION: spurt10_live v2.6 (16 Dec 2026) = v2.5 + a stock list of fewer than 500 stocks is never kept: the cycle stops with a clear error and the list is read again on the next cycle (before, an empty list was kept for the rest of the day and every Spurt10 / swing run failed with 'no usable rows'). Nothing else changed.
 # VERSION: spurt10_live v2.5 (5 Dec 2026) = v2.4 + the phone alert "RED spurt candle" is now allowed through the ONLY-3 filter (it was blocked) and has its own type in the alert register. v2.4 = v2.3 + starts the fast red-spurt check thread (spurt_red.start_fast). v2.3 = v2.2 + the missing call to spurt_red.update (red spurt candles list /spurt_red and its CSV had stopped after 23 Nov). Nothing else changed.
@@ -399,6 +400,12 @@ def _thin_now(sym):
         return False
 
 
+try:                                                                # 28 Dec: optional, the scan works the same without it
+    import circuits
+except Exception:
+    circuits = None
+
+
 def _fetch_quotes(uni):
     """{symbol: (last_price, day_volume)} via marketfeed/quote, 1000 ids per call, ~1 call/s."""
     by_id = {sid: sym for sym, sid in uni}
@@ -407,6 +414,7 @@ def _fetch_quotes(uni):
     _depth.clear()
     _dsnap.clear()
     _circ.clear()
+    _crows = {}                                                     # 28 Dec: circuit prices for the page /circuits (circuits.py)
     for i in range(0, len(ids), 1000):
         chunk = ids[i:i + 1000]
         resp = ls._dhan_post("marketfeed/quote", {"NSE_EQ": chunk}, f"quote batch {i // 1000 + 1}")
@@ -422,6 +430,12 @@ def _fetch_quotes(uni):
                 bad += 1
                 continue
             out[sym] = (px, vol)
+            try:
+                _cr = circuits.row(q, px) if circuits else None
+                if _cr:
+                    _crows[sym] = _cr
+            except Exception:
+                pass
             _cs = _circuit_side(q, px)
             if _cs:
                 _circ[sym] = _cs
@@ -435,6 +449,8 @@ def _fetch_quotes(uni):
                 except Exception:
                     pass
         time.sleep(1.1)
+    if circuits:
+        circuits.store(_crows)
     if not out:
         raise RuntimeError("marketfeed/quote returned no usable rows (price/volume fields missing?)")
     if bad:

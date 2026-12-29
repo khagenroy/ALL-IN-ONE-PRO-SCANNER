@@ -1,4 +1,5 @@
 """
+VERSION: v61 (28 Dec 2026, the FIRST VOLUME CANDLE phone alert gets one more line: upper circuit, day high, touched or not (from circuits.py). Signals and orders are unchanged.)
 VERSION: v60 (9 Dec 2026, the FIRST VOLUME CANDLE and STRONG BUY orders that this file already sends to the Dhan bridge are ALSO sent, as the same message, to the FYERS swing bridge when its address is given (FYERS_URL below or the Render setting FYERS_BRIDGE_URL). Empty address = nothing changes. The Dhan sending, all rules and the pages are unchanged; COMBO BUY is not sent to Fyers (FYERS_KINDS).)
 VERSION: v59 (3 Dec 2026, the carried-over STRONG BUY list (page and CSV) gets two columns for the BOX SIZE: how many candles the box lasted, and its height in % (box top - box bottom) / box bottom. Lists stored before v59 show "-" until the next scan. Nothing else changed from v58.)
 VERSION: v58 (3 Dec 2026, the carried-over STRONG BUY list now leaves out thin / illiquid stocks: the median turnover (volume x close) of the stock's last 50 five-minute candles must be at least CARRY_MIN_TURNOVER = Rs 1 lakh per candle (0 = off). The status line shows how many thin stocks were left out. Nothing else changed from v56.)
@@ -1075,6 +1076,12 @@ def _csend(it):
                 body = ("%s  now Rs %.2f   first volume candle of the day: %sx volume, green, closed near its high\nEntry = high %.2f | SL = low %.2f (%.1f%%) | Qty %d (risk Rs %d)\nT1 %.2f | T2 %.2f | T3 %.2f\n"
                         "Candle %s is CLOSED. Buy only when price is above the entry high.") % (
                     it["symbol"], it["price"], it["vx"], it["entry"], it["sl"], it["risk_pct"], it["qty"], COMBO_RISK_RS, it["t1"], it["t2"], it["t3"], it["slot"][11:])
+                try:                                                          # v61: circuit line
+                    import circuits
+                    _cl = circuits.line(it["symbol"], it["entry"], it["t2"])
+                    body += ("\n" + _cl) if _cl else ""
+                except Exception:
+                    pass
             elif it.get("kind") == "STRONG":
                 title = "EARLY STRONG BUY (5-min) - %s" % it["symbol"]
                 body = ("%s  now Rs %.2f   volume %sx   (CONSOL BOX breakout, candle still forming)\nEntry = high %.2f | SL = box bottom %.2f (%.1f%%) | Qty %d (risk Rs %d)\nT1 %.2f | T2 %.2f | T3 %.2f\n"
