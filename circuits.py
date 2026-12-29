@@ -1,4 +1,6 @@
-# VERSION: circuits v7 (29 Dec 2026) = v6 + the evening read takes ALL NSE stocks (3 quote calls), works out each stock's price band in % and saves it. The box finds any stock, and a band that is
+# VERSION: circuits v8 (29 Dec 2026) = v7 + the evening list checks WHICH day Dhan's circuits belong to. On 29 Dec at 19:21 Dhan still gave the circuits of the day that was over (middle of the band = the old close).
+#   Then they are shown as today's, and the next day's are CALCULATED from the last price and the band (marked "about"). Stocks without a fixed band (F&O) show none.
+# (older) circuits v7 (29 Dec 2026) = v6 + the evening read takes ALL NSE stocks (3 quote calls), works out each stock's price band in % and saves it. The box finds any stock, and a band that is
 #   different from the last saved one is marked. The table shows the alert stocks until something is typed.
 # (older) circuits v6 (29 Dec 2026) = v5 + after 16:00, before 09:00 and at the weekend the page also shows the circuits of the NEXT trading day for the last alert stocks.
 #   They are read from Dhan when the page is opened (at most once an hour, one quote call) and kept apart (circuits_next.json): the day list, the phone alert line and the tracker copy never use them.
@@ -130,7 +132,7 @@ def _alerted(day, known):
 
 # ---- v6: circuits of the next trading day, only outside market hours -------------------------------------------------
 NEXT_KEEP_SEC = 3600
-_nx = {"ts": 0.0, "at": "", "day": "", "s": {}, "fv": [], "chg": {}}
+_nx = {"ts": 0.0, "at": "", "day": "", "s": {}, "fv": [], "chg": {}, "kind": ""}
 _nx_state = {"busy": False, "err": "", "tried": 0.0}
 
 
@@ -157,6 +159,31 @@ def _band(r):
     return round((up - lo) / (up + lo) * 100.0, 1) if up > 0 and lo > 0 else None
 
 
+FIXED_BANDS = (2.0, 5.0, 10.0, 20.0)
+
+
+def _fixed_band(r):
+    b = _band(r)
+    for x in FIXED_BANDS:
+        if b is not None and abs(b - x) <= 0.25:
+            return x
+    return None
+
+
+def _kind(rows):
+    """"next" when the middle of Dhan's band is the last price for most stocks (= the band of the coming day), "today" when it is still the older close, "" when it cannot be told."""
+    d = sorted(abs((r[3] + r[4]) / 2.0 / r[0] - 1.0) * 100.0 for r in rows.values() if r[0] >= 20 and _fixed_band(r))
+    if len(d) < 50:
+        return ""
+    return "next" if d[int(len(d) * 0.6)] < 0.5 else "today"
+
+
+def _calc_up(px, band):
+    up = px * (1 + band / 100.0)
+    t = 0.01 if px < 250 else 0.05 if px <= 1000 else 0.10 if px <= 5000 else 0.5 if px <= 10000 else 1.0
+    return round(int(up / t + 1e-6) * t, 2)
+
+
 def _band_changes(rows, now):
     """{symbol: old band %} against the last saved evening that belongs to an earlier session; on the same evening the marks are kept."""
     try:
@@ -169,7 +196,7 @@ def _band_changes(rows, now):
     out = {}
     for k, r in (a.get("s") or {}).items():
         if k in rows:
-            o, n = _band(r), _band(rows[k])
+            o, n = _fixed_band(r), _fixed_band(rows[k])
             if o and n and abs(o - n) > 0.6:
                 out[k] = o
     return out
@@ -215,7 +242,7 @@ def _nx_read(now):
         if not rows:
             _nx_state["err"] = "Dhan gave no circuit prices."
             return
-        _nx.update(ts=now.timestamp(), at=now.strftime("%d %b %H:%M"), day=day, s=rows, fv=[x for x in fv if x[0] in rows], chg=_band_changes(rows, now))
+        _nx.update(ts=now.timestamp(), at=now.strftime("%d %b %H:%M"), day=day, s=rows, fv=[x for x in fv if x[0] in rows], chg=_band_changes(rows, now), kind=_kind(rows))
         _nx_state["err"] = ""
         p = _nx_path()
         os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
@@ -240,9 +267,10 @@ def _next(now):
         if not _nx_state["busy"] and (d is None or t - d["ts"] > NEXT_KEEP_SEC) and t - _nx_state["tried"] > 60:
             _nx_state.update(busy=True, tried=t)
             threading.Thread(target=_nx_read, args=(now,), daemon=True, name="circuits-next").start()
-    out = {"at": "", "day": "", "s": {}, "fv": [], "chg": {}, "busy": _nx_state["busy"], "err": _nx_state["err"]}
+    out = {"at": "", "day": "", "s": {}, "fv": [], "chg": {}, "kind": "", "busy": _nx_state["busy"], "err": _nx_state["err"]}
     if d:
-        out.update(at=d["at"], day=d["day"], s={k: [r[0], r[3], r[4], _band(r)] for k, r in d["s"].items()}, fv=d["fv"], chg=d.get("chg") or {})
+        out.update(at=d["at"], day=d["day"], fv=d["fv"], chg=d.get("chg") or {}, kind=d.get("kind") or "",
+                   s={k: [r[0], r[3], r[4], _fixed_band(r), _calc_up(r[0], _fixed_band(r)) if _fixed_band(r) else 0] for k, r in d["s"].items()})
     return out
 
 
@@ -265,10 +293,10 @@ var H='<table><tr><th>Stock</th><th>Price</th><th>Day high</th><th>Upper circuit
 function tab(a){return a.length?H+a.join('')+'</table>':'<div class=m>No stock to show.</div>'}
 function list(){var q=document.getElementById('q').value.toUpperCase().trim();document.getElementById('fv').innerHTML=tab(D.fv.filter(function(x){return !q||x[0].indexOf(q)>=0}).map(function(x){return tr(x[0],x[1],x[2])}))}
 function nxt(){var n=D.nx,e=document.getElementById('nx');if(!n){e.innerHTML='';return}
-var q=document.getElementById('q').value.toUpperCase().trim(),N=Object.keys(n.s).length,h='<h3>Circuits for the NEXT trading day ('+N+' NSE stocks saved)</h3><div class=m>'+(n.at?'Read from Dhan '+esc(n.at)+'. '+(q?'Search in all stocks.':'Shown: the '+n.fv.length+' stocks with an alert on '+esc(n.day)+'. Type a name in the box to find any other stock.')+' For planning only: from 09:16 the list below has the live prices.':n.busy?'Reading Dhan now, about 15 seconds...':'No prices yet.')+(n.err?' <b>'+esc(n.err)+'</b>':'')+'</div>';
+var q=document.getElementById('q').value.toUpperCase().trim(),N=Object.keys(n.s).length,h='<h3>Price bands ('+N+' NSE stocks saved)</h3><div class=m>'+(n.at?'Read from Dhan '+esc(n.at)+'. '+(q?'Search in all stocks.':'Shown: the '+n.fv.length+' stocks with an alert on '+esc(n.day)+'. Type a name in the box to find any other stock.')+' For planning only: from 09:16 the list below has the live prices.'+(n.kind=='next'?'':' <b>Dhan has not changed to the next day yet, so "next day, about" is calculated from the last price and the band.</b>'):n.busy?'Reading Dhan now, about 15 seconds...':'No prices yet.')+(n.err?' <b>'+esc(n.err)+'</b>':'')+'</div>';
 var A={},L;n.fv.forEach(function(x){A[x[0]]=x});L=q?Object.keys(n.s).filter(function(k){return k.indexOf(q)>=0}).sort(function(a,b){return (b.indexOf(q)==0)-(a.indexOf(q)==0)||(a<b?-1:1)}).slice(0,40):n.fv.map(function(x){return x[0]});
-var a=L.map(function(k){var r=n.s[k],x=A[k],o=n.chg[k];return '<tr><td>'+esc(k)+(x?'<br><small>'+x[1]+' '+esc(x[2])+'</small>':'')+'</td><td>'+f(r[0])+'</td><td'+(o?' class=r':'')+'>'+(r[3]?r[3]+'%':'-')+(o?' (was '+o+'%)':'')+'</td><td><b>'+f(r[1])+'</b></td><td>'+(r[2]>0?f(r[2]):'-')+'</td></tr>'});
-if(a.length)h+='<table><tr><th>Stock</th><th>Last price</th><th>Price band</th><th>Upper circuit</th><th>Lower circuit</th></tr>'+a.join('')+'</table>';else if(q&&N)h+='<div class=m>No stock with this name.</div>';e.innerHTML=h;
+var a=L.map(function(k){var r=n.s[k],x=A[k],o=n.chg[k];return '<tr><td>'+esc(k)+(x?'<br><small>'+x[1]+' '+esc(x[2])+'</small>':'')+'</td><td>'+f(r[0])+'</td><td'+(o?' class=r':'')+'>'+(r[3]?r[3]+'%':'no fixed band')+(o?' (was '+o+'%)':'')+'</td><td>'+(n.kind=='next'?'<b>'+f(r[1])+'</b>':r[4]?'<b>'+f(r[4])+'</b>':'-')+'</td>'+(n.kind=='next'?'':'<td>'+f(r[1])+'</td>')+'</tr>'});
+if(a.length)h+='<table><tr><th>Stock</th><th>Last price</th><th>Price band</th><th>'+(n.kind=='next'?'Upper circuit, next day':'Next day, about')+'</th>'+(n.kind=='next'?'':'<th>Dhan now (day that is over)</th>')+'</tr>'+a.join('')+'</table>';else if(q&&N)h+='<div class=m>No stock with this name.</div>';e.innerHTML=h;
 if(n.busy&&!nxt.w){nxt.w=1;setTimeout(function(){nxt.w=0;load()},4000)}}
 function draw(){nxt();document.getElementById('at').textContent=(D.day||'')+' '+(D.at||'no data yet, starts at about 09:16');
 var o=document.getElementById('old');o.style.display=D.warn?'block':'none';o.textContent=D.warn||'';
